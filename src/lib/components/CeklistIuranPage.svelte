@@ -1,15 +1,18 @@
 <script>
-  import { appState, saveState, formatRupiah, MONTHS } from '../store.svelte.js';
+  import { appState, saveState, formatRupiah, MONTHS, showToast } from '../store.svelte.js';
 
   let tahun = $state('2026');
   let search = $state('');
 
+  const years = ['2025', '2026', '2027'];
+
   let kepalaKeluarga = $derived(
     appState.warga.filter(
       (w) =>
-        w.status_warga === 'Aktif' &&
+        (w.status_warga || 'Aktif') === 'Aktif' &&
         w.posisi_keluarga === 'Kepala Keluarga' &&
-        (w.nama.toLowerCase().includes(search.toLowerCase()) || w.no_rumah.toLowerCase().includes(search.toLowerCase()))
+        (w.nama.toLowerCase().includes(search.toLowerCase()) ||
+          String(w.no_rumah || '').toLowerCase().includes(search.toLowerCase()))
     )
   );
 
@@ -25,6 +28,7 @@
     );
     if (idx !== -1) {
       appState.iuran.splice(idx, 1);
+      showToast(`Iuran ${warga.nama} (${fullMonth} ${tahun}) dibatalkan.`, 'info', 2200);
     } else {
       appState.iuran.unshift({
         id_iuran: 'TX-I-' + Date.now().toString().slice(-4),
@@ -37,6 +41,7 @@
         tanggal_bayar: new Date().toISOString().slice(0, 10),
         petugas: appState.user.username
       });
+      showToast(`Iuran ${warga.nama} (${fullMonth} ${tahun}) ditandai LUNAS.`, 'success', 2200);
     }
     saveState();
   }
@@ -46,64 +51,82 @@
   }
 </script>
 
-<div class="card border-0 shadow-sm rounded-3 mb-4">
-  <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
-    <div class="d-flex align-items-center gap-2">
-      <label class="fw-semibold small mb-0">Tahun:</label>
-      <select class="form-select form-select-sm" style="width: 100px;" bind:value={tahun}>
-        <option value="2025">2025</option>
-        <option value="2026">2026</option>
-        <option value="2027">2027</option>
-      </select>
-      <input type="text" class="form-control form-control-sm" style="width: 220px;" placeholder="Cari warga / rumah..." bind:value={search} />
+<!-- Year Pill Selector & Search -->
+<div class="ap-card mb-4">
+  <div class="p-3 d-flex flex-wrap justify-content-between align-items-center gap-3">
+    <div class="d-flex flex-wrap align-items-center gap-3">
+      <div class="ap-tabs">
+        {#each years as y (y)}
+          <button type="button" class="ap-tab-btn tabular-nums" class:active={tahun === y} onclick={() => (tahun = y)}>
+            {y}
+          </button>
+        {/each}
+      </div>
+
+      <div class="input-icon-wrap" style="min-width: 220px;">
+        <i class="fa-solid fa-magnifying-glass"></i>
+        <input type="text" class="form-control" placeholder="Cari kepala keluarga / rumah..." bind:value={search} />
+      </div>
     </div>
-    <small class="text-muted">
-      * Centang untuk menandai <b>LUNAS ({formatRupiah(appState.settings.nominal_iuran)})</b>. Otomatis tersinkron ke Arus Kas.
-    </small>
+
+    <div class="ap-well px-3 py-2 small text-ink-secondary">
+      <i class="fa-solid fa-circle-info text-accent me-1"></i>
+      Tarif default: <b class="text-ink tabular-nums">{formatRupiah(appState.settings.nominal_iuran)}</b>/bln • Sinkron otomatis ke Arus Kas
+    </div>
   </div>
 </div>
 
-<div class="table-responsive bg-white rounded-3 shadow-sm">
-  <table class="table align-middle table-hover mb-0">
-    <thead class="table-light text-center">
-      <tr>
-        <th class="text-start" style="min-width: 170px;">Nama Warga (Rumah)</th>
-        <th>Lunas</th>
-        <th>Sisa</th>
-        {#each MONTHS as m}
-          <th>{m.label}</th>
-        {/each}
-      </tr>
-    </thead>
-    <tbody>
-      {#each kepalaKeluarga as w (w.id_warga)}
-        {@const paid = countPaid(w.id_warga)}
-        {@const sisa = 12 - paid}
+<!-- 12-Month Matrix -->
+<div class="ap-table-wrap">
+  <div class="table-responsive">
+    <table class="table ap-table table-hover">
+      <thead class="text-center">
         <tr>
-          <td>
-            <div class="fw-bold">{w.nama}</div>
-            <small class="text-muted">{w.no_rumah}</small>
-          </td>
-          <td class="text-center">
-            <div class="small text-muted">{paid} Bln</div>
-            <div class="fw-bold text-success small">{formatRupiah(paid * appState.settings.nominal_iuran)}</div>
-          </td>
-          <td class="text-center">
-            <div class="small text-muted">{sisa} Bln</div>
-            <div class="fw-bold text-danger small">{formatRupiah(sisa * appState.settings.nominal_iuran)}</div>
-          </td>
-          {#each MONTHS as m}
-            <td class="text-center">
-              <input
-                type="checkbox"
-                class="ceklist-checkbox"
-                checked={isPaid(w.id_warga, m.full)}
-                onchange={() => toggleBayar(w, m.full)}
-              />
-            </td>
+          <th class="text-start" style="min-width: 190px;">Kepala Keluarga</th>
+          <th>Lunas</th>
+          <th>Sisa</th>
+          {#each MONTHS as m (m.key)}
+            <th>{m.label}</th>
           {/each}
         </tr>
-      {/each}
-    </tbody>
-  </table>
+      </thead>
+      <tbody>
+        {#each kepalaKeluarga as w (w.id_warga)}
+          {@const paid = countPaid(w.id_warga)}
+          {@const sisa = 12 - paid}
+          <tr>
+            <td>
+              <div class="fw-semibold text-ink">{w.nama}</div>
+              <small class="text-ink-muted">{w.no_rumah}</small>
+            </td>
+            <td class="text-center tabular-nums">
+              <div class="small text-ink-muted">{paid} Bln</div>
+              <div class="fw-bold text-success small">{formatRupiah(paid * appState.settings.nominal_iuran)}</div>
+            </td>
+            <td class="text-center tabular-nums">
+              <div class="small text-ink-muted">{sisa} Bln</div>
+              <div class="fw-bold text-danger small">{formatRupiah(sisa * appState.settings.nominal_iuran)}</div>
+            </td>
+            {#each MONTHS as m (m.key)}
+              <td class="text-center">
+                <input
+                  type="checkbox"
+                  class="ceklist-checkbox"
+                  aria-label="Iuran {w.nama} bulan {m.full} {tahun}"
+                  checked={isPaid(w.id_warga, m.full)}
+                  onchange={() => toggleBayar(w, m.full)}
+                />
+              </td>
+            {/each}
+          </tr>
+        {:else}
+          <tr>
+            <td colspan="15" class="text-center py-5 text-ink-muted small">
+              Tidak ada data Kepala Keluarga aktif yang sesuai.
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
 </div>

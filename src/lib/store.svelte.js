@@ -1,4 +1,15 @@
 const STORAGE_KEY = 'kas_rt_svelte_v1';
+const THEME_STORAGE_KEY = 'kas_rt_theme_prefs';
+
+export const ACCENT_PRESETS = [
+  { id: 'royal', label: 'Royal Blue', hex: '#4680FF', desc: 'Able Pro Default' },
+  { id: 'emerald', label: 'Emerald Teal', hex: '#0F766E', desc: 'Tenang & Segar' },
+  { id: 'indigo', label: 'Indigo Violet', hex: '#6366F1', desc: 'Modern SaaS' },
+  { id: 'amber', label: 'Warm Amber', hex: '#D97706', desc: 'Hangat & Tegas' },
+  { id: 'rose', label: 'Coral Rose', hex: '#E11D48', desc: 'Enerjik & Dinamis' }
+];
+
+const VALID_ACCENTS = ACCENT_PRESETS.map((a) => a.id);
 
 const defaultData = {
   settings: {
@@ -65,7 +76,41 @@ function loadSavedData() {
   return structuredClone(defaultData);
 }
 
+function loadThemePrefs() {
+  try {
+    const raw = localStorage.getItem(THEME_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        theme: parsed.theme === 'dark' ? 'dark' : 'light',
+        accent: VALID_ACCENTS.includes(parsed.accent) ? parsed.accent : 'royal'
+      };
+    }
+  } catch (e) {
+    console.error(e);
+  }
+  return { theme: 'light', accent: 'royal' };
+}
+
+function applyThemeToDom(theme, accent) {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.dataset.theme = theme;
+  root.dataset.accent = accent;
+  root.dataset.bsTheme = theme;
+}
+
+function persistThemePrefs(theme, accent) {
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({ theme, accent }));
+  } catch (e) {
+    console.error('Gagal menyimpan preferensi tema:', e);
+  }
+}
+
 const initial = loadSavedData();
+const initialTheme = loadThemePrefs();
+applyThemeToDom(initialTheme.theme, initialTheme.accent);
 
 export const appState = $state({
   isLoggedIn: false,
@@ -75,6 +120,82 @@ export const appState = $state({
   user: { username: 'admin', fullname: 'Super Admin', role: 'Admin' },
   ...initial
 });
+
+// Non-persisted UI preferences & feedback state (never serialized into kas_rt_svelte_v1)
+export const uiState = $state({
+  theme: initialTheme.theme,
+  accent: initialTheme.accent,
+  showCustomizer: false,
+  showCommandPalette: false,
+  toasts: [],
+  confirmDialog: null
+});
+
+const toastTimers = new Map();
+let toastSeq = 0;
+
+export function setTheme(mode) {
+  const next = mode === 'dark' ? 'dark' : 'light';
+  uiState.theme = next;
+  applyThemeToDom(next, uiState.accent);
+  persistThemePrefs(next, uiState.accent);
+}
+
+export function toggleTheme() {
+  setTheme(uiState.theme === 'dark' ? 'light' : 'dark');
+}
+
+export function setAccent(preset) {
+  const next = VALID_ACCENTS.includes(preset) ? preset : 'royal';
+  uiState.accent = next;
+  applyThemeToDom(uiState.theme, next);
+  persistThemePrefs(uiState.theme, next);
+}
+
+export function resetThemePrefs() {
+  uiState.theme = 'light';
+  uiState.accent = 'royal';
+  applyThemeToDom('light', 'royal');
+  persistThemePrefs('light', 'royal');
+  showToast('Tema dikembalikan ke default (Light • Royal Blue).', 'info');
+}
+
+export function showToast(message, type = 'success', duration = 3400) {
+  const id = ++toastSeq;
+  uiState.toasts.push({ id, message, type });
+  if (duration > 0) {
+    const timer = setTimeout(() => {
+      dismissToast(id);
+    }, duration);
+    toastTimers.set(id, timer);
+  }
+  return id;
+}
+
+export function dismissToast(id) {
+  const timer = toastTimers.get(id);
+  if (timer) {
+    clearTimeout(timer);
+    toastTimers.delete(id);
+  }
+  const idx = uiState.toasts.findIndex((t) => t.id === id);
+  if (idx !== -1) uiState.toasts.splice(idx, 1);
+}
+
+export function requestConfirm({
+  title = 'Konfirmasi Tindakan',
+  message = 'Apakah Anda yakin ingin melanjutkan?',
+  confirmText = 'Ya, Lanjutkan',
+  cancelText = 'Batal',
+  variant = 'danger',
+  onConfirm = () => {}
+}) {
+  uiState.confirmDialog = { title, message, confirmText, cancelText, variant, onConfirm };
+}
+
+export function closeConfirm() {
+  uiState.confirmDialog = null;
+}
 
 export function saveState() {
   try {

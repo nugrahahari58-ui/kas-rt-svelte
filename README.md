@@ -1,6 +1,6 @@
 # Sistem Informasi & Keuangan RT/RW (Svelte 5)
 
-Proyek ini adalah konversi penuh dari aplikasi Google Apps Script (KAS RT) ke **Svelte 5 + Vite** dengan tampilan Bootstrap 5 dan penyimpanan lokal (`localStorage`) agar langsung bisa dicoba.
+Proyek ini adalah aplikasi **Sistem Informasi & Keuangan RT/RW (KAS RT)** berbasis **Svelte 5 + Vite** dengan antarmuka modern **Hybrid Able Pro + Notus** (Light/Dark Mode, Theme Customizer 5 warna aksen, `Ctrl + K` Quick Search, grafik arus kas SVG, serta Toast & Confirm Dialog) dan penyimpanan lokal (`localStorage`) agar langsung bisa dicoba.
 
 ## Cara Menjalankan
 1. Pastikan **Node.js** (v18+) sudah terpasang di komputer Anda.

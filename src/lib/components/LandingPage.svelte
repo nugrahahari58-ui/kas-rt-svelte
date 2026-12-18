@@ -1,15 +1,25 @@
 <script>
-  import { appState, saveState, formatRupiah } from '../store.svelte.js';
+  import { appState, uiState, toggleTheme, saveState, formatRupiah, showToast } from '../store.svelte.js';
 
   let searchUmkm = $state('');
   let activePublicModal = $state(null); // 'surat' | 'aduan' | null
 
-  // Form Surat
-  let suratForm = $state({ nama_pemohon: '', nik_no_rumah: '', no_wa: '', jenis_layanan: 'Pembuatan KTP' });
-  // Form Aduan
-  let aduanForm = $state({ nama_pengadu: '', no_wa: '', jenis_layanan: 'Laporan Kebersihan', lokasi_kejadian: '', detail_pengaduan: '' });
+  let suratForm = $state({
+    nama_pemohon: '',
+    nik_no_rumah: '',
+    no_wa: '',
+    jenis_layanan: 'Pembuatan KTP'
+  });
 
-  let wargaAktif = $derived(appState.warga.filter((w) => w.status_warga === 'Aktif'));
+  let aduanForm = $state({
+    nama_pengadu: '',
+    no_wa: '',
+    jenis_layanan: 'Laporan Kebersihan',
+    lokasi_kejadian: '',
+    detail_pengaduan: ''
+  });
+
+  let wargaAktif = $derived(appState.warga.filter((w) => (w.status_warga || 'Aktif') === 'Aktif'));
   let totalLaki = $derived(wargaAktif.filter((w) => w.jenis_kelamin === 'Laki-laki').length);
   let totalPerempuan = $derived(wargaAktif.filter((w) => w.jenis_kelamin === 'Perempuan').length);
   let totalKK = $derived(wargaAktif.filter((w) => w.posisi_keluarga === 'Kepala Keluarga').length);
@@ -18,13 +28,23 @@
   let totalPengeluaran = $derived(appState.kasKeluar.reduce((sum, k) => sum + Number(k.jumlah || 0), 0));
   let totalSaldo = $derived(totalPemasukan - totalPengeluaran);
 
+  let rasioMasuk = $derived.by(() => {
+    const sum = totalPemasukan + totalPengeluaran;
+    return sum > 0 ? Math.round((totalPemasukan / sum) * 100) : 50;
+  });
+
   let filteredUmkm = $derived(
     appState.umkm.filter(
       (u) =>
         u.status === 'Aktif' &&
         (u.nama_usaha.toLowerCase().includes(searchUmkm.toLowerCase()) ||
-          u.nama_pemilik.toLowerCase().includes(searchUmkm.toLowerCase()))
+          u.nama_pemilik.toLowerCase().includes(searchUmkm.toLowerCase()) ||
+          String(u.kategori_usaha || '').toLowerCase().includes(searchUmkm.toLowerCase()))
     )
+  );
+
+  let heroTitle = $derived(
+    appState.settings.hero_title?.trim() || 'Bersama Warga, Membangun Lingkungan yang Nyaman dan Harmonis'
   );
 
   function submitSurat(e) {
@@ -37,9 +57,9 @@
       status: 'Pending'
     });
     saveState();
-    suratForm = { nama_pemohon: '', nik_no_rumah: '', no_wa: '', jenis_layanan: 'Pembuatan KTP' };
+    suratForm = { nama_pemohon: '', nik_no_rumah: '', no_wa: '', jenis_layanan: appState.settings.kategori_surat[0] || 'Pembuatan KTP' };
     activePublicModal = null;
-    alert('Permohonan surat berhasil dikirim!');
+    showToast('Permohonan surat berhasil dikirim ke pengurus RT!', 'success');
   }
 
   function submitAduan(e) {
@@ -53,211 +73,389 @@
     saveState();
     aduanForm = { nama_pengadu: '', no_wa: '', jenis_layanan: 'Laporan Kebersihan', lokasi_kejadian: '', detail_pengaduan: '' };
     activePublicModal = null;
-    alert('Pengaduan/saran berhasil dikirim!');
+    showToast('Pengaduan / saran berhasil dikirim. Terima kasih atas partisipasi Anda!', 'success');
   }
+
+  $effect(() => {
+    function onKey(e) {
+      if (e.key === 'Escape' && activePublicModal) {
+        activePublicModal = null;
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 </script>
 
-<nav class="navbar navbar-expand-lg landing-navbar sticky-top">
+<!-- Frosted-Glass Sticky Navbar -->
+<nav class="navbar navbar-expand-lg landing-nav sticky-top">
   <div class="container py-1">
     <button
-      class="navbar-brand btn btn-link text-decoration-none d-flex align-items-center gap-2 p-0"
+      type="button"
+      class="navbar-brand btn btn-link text-decoration-none d-flex align-items-center gap-2 p-0 border-0"
       ondblclick={() => (appState.showLoginModal = true)}
       title="Klik 2x untuk Login Pengurus"
     >
-      <span class="p-2 bg-primary rounded-3 text-white d-flex align-items-center justify-content-center" style="width:38px; height:38px;">
+      <span class="ap-brand-mark">
         <i class="fa-solid fa-hotel"></i>
       </span>
       <div class="text-start">
-        <div class="fw-bold text-dark lh-1">{appState.settings.rt_name}</div>
-        <small class="text-muted text-uppercase" style="font-size:0.6rem;">{appState.settings.rt_sub}</small>
+        <div class="fw-bold font-display text-ink lh-1" style="font-size: 1rem;">
+          {appState.settings.rt_name}
+        </div>
+        <small class="text-ink-muted text-uppercase d-block" style="font-size: 0.62rem; letter-spacing: 0.05em;">
+          {appState.settings.rt_sub}
+        </small>
       </div>
     </button>
 
     <div class="d-flex align-items-center gap-2">
-      <a href="#section-transparansi" class="btn btn-light btn-sm d-none d-md-inline-block">Transparansi Kas</a>
-      <a href="#section-umkm" class="btn btn-light btn-sm d-none d-md-inline-block">UMKM Warga</a>
-      <button class="btn btn-primary btn-sm rounded-3 px-3" onclick={() => (appState.showLoginModal = true)}>
+      <a href="#section-info" class="btn btn-surface btn-sm d-none d-lg-inline-flex">Informasi</a>
+      <a href="#section-transparansi" class="btn btn-surface btn-sm d-none d-md-inline-flex">Transparansi Kas</a>
+      <a href="#section-umkm" class="btn btn-surface btn-sm d-none d-md-inline-flex">UMKM Warga</a>
+
+      <button
+        type="button"
+        class="btn-icon"
+        style="width: 34px; height: 34px;"
+        aria-label="Ganti Mode Gelap atau Terang"
+        title={uiState.theme === 'dark' ? 'Beralih ke Light Mode' : 'Beralih ke Dark Mode'}
+        onclick={toggleTheme}
+      >
+        <i class="fa-solid {uiState.theme === 'dark' ? 'fa-sun text-warning' : 'fa-moon'} small"></i>
+      </button>
+
+      <button
+        type="button"
+        class="btn btn-primary btn-sm px-3 py-2"
+        onclick={() => (appState.showLoginModal = true)}
+      >
         <i class="fa-solid fa-lock me-1"></i> Login Pengurus
       </button>
     </div>
   </div>
 </nav>
 
-<div class="container py-5">
-  <!-- Hero & Stats -->
-  <div class="row g-4 align-items-stretch mb-5">
-    <div class="col-12 col-lg-7 d-flex flex-column justify-content-center">
-      <h1 class="hero-title mb-3">
-        Bersama Warga,<br /><span>Membangun Lingkungan</span><br />yang Nyaman dan Harmonis
-      </h1>
-      <p class="text-muted fs-6 mb-4" style="max-width: 520px;">{appState.settings.hero_subtitle}</p>
-      <div class="d-flex flex-wrap gap-2">
-        <a href="#section-transparansi" class="btn btn-primary px-4 py-2 rounded-3">
-          <i class="fa-solid fa-wallet me-1"></i> Lihat Transparansi Kas
-        </a>
-        <button class="btn btn-outline-primary px-4 py-2 rounded-3" onclick={() => (activePublicModal = 'surat')}>
-          <i class="fa-solid fa-file-signature me-1"></i> Ajukan Surat
-        </button>
+<!-- Notus + Able Pro Gradient Hero -->
+<section class="landing-hero">
+  <svg class="ap-welcome-wave" viewBox="0 0 1440 320" preserveAspectRatio="none" aria-hidden="true">
+    <path
+      fill="#ffffff"
+      d="M0,224L60,213.3C120,203,240,181,360,186.7C480,192,600,224,720,213.3C840,203,960,149,1080,144C1200,139,1320,181,1380,202.7L1440,224L1440,320L0,320Z"
+    />
+  </svg>
+
+  <div class="container position-relative">
+    <div class="row align-items-center g-4">
+      <div class="col-12 col-lg-8">
+        <span
+          class="d-inline-flex align-items-center gap-2 px-3 py-1 rounded-pill mb-3 small fw-semibold"
+          style="background: rgba(255,255,255,0.16); backdrop-filter: blur(6px);"
+        >
+          <i class="fa-solid fa-shield-heart"></i>
+          Portal Transparansi & Layanan Warga {appState.settings.rt_name}
+        </span>
+        <h1 class="landing-hero-title mb-3">{heroTitle}</h1>
+        <p class="opacity-75 fs-6 mb-4" style="max-width: 600px;">
+          {appState.settings.hero_subtitle}
+        </p>
+        <div class="d-flex flex-wrap gap-2">
+          <a href="#section-transparansi" class="btn bg-white text-dark fw-bold px-4 py-2 rounded-3 shadow-sm">
+            <i class="fa-solid fa-wallet text-accent me-2"></i>Lihat Transparansi Kas
+          </a>
+          <button
+            type="button"
+            class="btn fw-semibold px-4 py-2 rounded-3 text-white"
+            style="background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.32);"
+            onclick={() => (activePublicModal = 'surat')}
+          >
+            <i class="fa-solid fa-file-signature me-2"></i>Ajukan Surat
+          </button>
+        </div>
+      </div>
+
+      <div class="col-12 col-lg-4 d-none d-lg-block">
+        <div
+          class="p-4 rounded-4"
+          style="background: rgba(255,255,255,0.13); border: 1px solid rgba(255,255,255,0.22); backdrop-filter: blur(10px);"
+        >
+          <div class="small opacity-75 mb-1">Saldo Kas Terbuka</div>
+          <div class="fs-2 fw-bold font-display tabular-nums mb-3">{formatRupiah(totalSaldo)}</div>
+          <div class="d-flex justify-content-between small opacity-90 border-top pt-2" style="border-color: rgba(255,255,255,0.2) !important;">
+            <span>Pemasukan</span>
+            <strong class="tabular-nums">{formatRupiah(totalPemasukan)}</strong>
+          </div>
+          <div class="d-flex justify-content-between small opacity-90 pt-1">
+            <span>Pengeluaran</span>
+            <strong class="tabular-nums">{formatRupiah(totalPengeluaran)}</strong>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Overlapping Bento Stats & Layanan Cepat -->
+<div class="container landing-overlap mb-5">
+  <div class="row g-4">
+    <div class="col-12 col-lg-7">
+      <div class="ap-card p-4 h-100">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <div class="fw-bold font-display text-ink">
+            <i class="fa-solid fa-users text-accent me-2"></i>Statistik Keanggotaan Warga
+          </div>
+          <span class="ap-badge ap-badge-success">Data Aktif</span>
+        </div>
+        <div class="row g-3 text-center">
+          <div class="col-6 col-sm-3">
+            <div class="ap-well p-3">
+              <small class="text-ink-muted d-block mb-1">Total Warga</small>
+              <span class="fw-bold font-display fs-3 text-ink tabular-nums">{wargaAktif.length}</span>
+            </div>
+          </div>
+          <div class="col-6 col-sm-3">
+            <div class="ap-well p-3">
+              <small class="text-ink-muted d-block mb-1">Laki-laki</small>
+              <span class="fw-bold font-display fs-3 text-accent tabular-nums">{totalLaki}</span>
+            </div>
+          </div>
+          <div class="col-6 col-sm-3">
+            <div class="ap-well p-3">
+              <small class="text-ink-muted d-block mb-1">Perempuan</small>
+              <span class="fw-bold font-display fs-3 text-danger tabular-nums">{totalPerempuan}</span>
+            </div>
+          </div>
+          <div class="col-6 col-sm-3">
+            <div class="ap-well p-3">
+              <small class="text-ink-muted d-block mb-1">Kepala Keluarga</small>
+              <span class="fw-bold font-display fs-3 text-success tabular-nums">{totalKK}</span>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
     <div class="col-12 col-lg-5">
-      <div class="landing-card p-4 h-100 mb-0 d-flex flex-column justify-content-between">
-        <div>
-          <div class="fw-bold text-dark mb-3"><i class="fa-solid fa-users text-primary me-2"></i>Total Keanggotaan Warga</div>
-          <div class="row g-3 text-center">
-            <div class="col-6 col-sm-3 border-end">
-              <small class="text-muted d-block">Total</small>
-              <span class="fw-bold fs-4">{wargaAktif.length}</span>
-            </div>
-            <div class="col-6 col-sm-3 border-end">
-              <small class="text-muted d-block">Laki-laki</small>
-              <span class="fw-bold text-primary fs-4">{totalLaki}</span>
-            </div>
-            <div class="col-6 col-sm-3 border-end">
-              <small class="text-muted d-block">Perempuan</small>
-              <span class="fw-bold text-danger fs-4">{totalPerempuan}</span>
-            </div>
-            <div class="col-6 col-sm-3">
-              <small class="text-muted d-block">KK</small>
-              <span class="fw-bold text-success fs-4">{totalKK}</span>
-            </div>
-          </div>
+      <div class="ap-card p-4 h-100 d-flex flex-column justify-content-between">
+        <div class="fw-bold font-display text-ink mb-3">
+          <i class="fa-solid fa-bolt text-warning me-2"></i>Layanan Cepat Warga
         </div>
-
-        <div>
-          <hr class="my-3 opacity-25" />
-          <div class="fw-semibold text-dark mb-2 small"><i class="fa-solid fa-bolt text-warning me-1"></i>Layanan Cepat</div>
-          <div class="row g-2">
-            <div class="col-6">
-              <button class="service-grid-btn w-100" onclick={() => (activePublicModal = 'surat')}>
-                <i class="fa-solid fa-file-invoice fa-lg text-primary d-block mb-1"></i>
-                <span class="small fw-medium">Ajukan Surat</span>
-              </button>
-            </div>
-            <div class="col-6">
-              <button class="service-grid-btn w-100" onclick={() => (activePublicModal = 'aduan')}>
-                <i class="fa-solid fa-headset fa-lg text-success d-block mb-1"></i>
-                <span class="small fw-medium">Pengaduan</span>
-              </button>
-            </div>
+        <div class="row g-3">
+          <div class="col-6">
+            <button type="button" class="service-tile w-100" onclick={() => (activePublicModal = 'surat')}>
+              <span class="ap-kpi-icon accent mx-auto mb-2">
+                <i class="fa-solid fa-file-invoice"></i>
+              </span>
+              <div class="fw-semibold small text-ink">Ajukan Surat</div>
+              <small class="text-ink-muted" style="font-size: 0.72rem;">Pengantar RT/RW</small>
+            </button>
+          </div>
+          <div class="col-6">
+            <button type="button" class="service-tile w-100" onclick={() => (activePublicModal = 'aduan')}>
+              <span class="ap-kpi-icon emerald mx-auto mb-2">
+                <i class="fa-solid fa-headset"></i>
+              </span>
+              <div class="fw-semibold small text-ink">Pengaduan</div>
+              <small class="text-ink-muted" style="font-size: 0.72rem;">Aspirasi & Laporan</small>
+            </button>
           </div>
         </div>
       </div>
     </div>
   </div>
+</div>
 
-  <!-- Agenda, Pengumuman, CTA -->
-  <div class="row g-4 mb-5">
+<div class="container pb-5">
+  <!-- 3-Column Informasi RT Bento -->
+  <section id="section-info" class="row g-4 mb-5">
     <div class="col-12 col-md-4">
-      <div class="landing-card h-100 mb-0">
-        <div class="landing-card-header">
-          <span class="fw-bold"><i class="fa-solid fa-calendar-day text-primary me-2"></i>Jadwal Kegiatan</span>
+      <div class="ap-card h-100">
+        <div class="ap-card-header">
+          <span class="fw-bold font-display text-ink">
+            <i class="fa-solid fa-calendar-day text-accent me-2"></i>Jadwal Kegiatan
+          </span>
+          <span class="ap-badge ap-badge-accent tabular-nums">{appState.agenda.length}</span>
         </div>
-        <div class="p-3">
-          {#each appState.agenda as ag}
-            <div class="p-2 border-bottom">
-              <div class="fw-semibold small">{ag.judul_kegiatan}</div>
-              <div class="text-muted" style="font-size:0.75rem;">{ag.tanggal_jam} • {ag.lokasi}</div>
+        <div class="p-3 d-flex flex-column gap-2">
+          {#each appState.agenda as ag (ag.id_agenda)}
+            <div class="ap-well p-3">
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <span class="ap-badge ap-badge-accent" style="font-size: 0.66rem;">{ag.kategori}</span>
+                <span class="text-ink-muted" style="font-size: 0.7rem;">{ag.status}</span>
+              </div>
+              <div class="fw-semibold small text-ink">{ag.judul_kegiatan}</div>
+              <div class="text-ink-muted mt-1" style="font-size: 0.75rem;">
+                <i class="fa-regular fa-clock me-1"></i>{ag.tanggal_jam} • {ag.lokasi}
+              </div>
             </div>
+          {:else}
+            <div class="text-center py-4 text-ink-muted small">Belum ada agenda terjadwal.</div>
           {/each}
         </div>
       </div>
     </div>
 
     <div class="col-12 col-md-4">
-      <div class="landing-card h-100 mb-0">
-        <div class="landing-card-header">
-          <span class="fw-bold"><i class="fa-solid fa-bullhorn text-danger me-2"></i>Pengumuman Terbaru</span>
+      <div class="ap-card h-100">
+        <div class="ap-card-header">
+          <span class="fw-bold font-display text-ink">
+            <i class="fa-solid fa-bullhorn text-danger me-2"></i>Pengumuman Terbaru
+          </span>
+          <span class="ap-badge ap-badge-danger tabular-nums">{appState.pengumuman.length}</span>
         </div>
-        <div class="p-3">
-          {#each appState.pengumuman as pg}
-            <div class="p-2 border-bottom">
-              <span class="badge bg-danger-subtle text-danger mb-1">{pg.tipe}</span>
-              <div class="fw-semibold small">{pg.judul}</div>
-              <p class="text-muted mb-0" style="font-size:0.78rem;">{pg.isi_pengumuman}</p>
+        <div class="p-3 d-flex flex-column gap-2">
+          {#each appState.pengumuman as pg (pg.id_pengumuman)}
+            <div class="ap-well p-3">
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <span class="ap-badge ap-badge-danger" style="font-size: 0.66rem;">{pg.tipe}</span>
+                <small class="text-ink-muted tabular-nums" style="font-size: 0.7rem;">{pg.tanggal}</small>
+              </div>
+              <div class="fw-semibold small text-ink mb-1">{pg.judul}</div>
+              <p class="text-ink-secondary mb-0" style="font-size: 0.78rem;">{pg.isi_pengumuman}</p>
             </div>
+          {:else}
+            <div class="text-center py-4 text-ink-muted small">Belum ada pengumuman terbaru.</div>
           {/each}
         </div>
       </div>
     </div>
 
     <div class="col-12 col-md-4">
-      <div class="cta-banner p-4 h-100 d-flex flex-column justify-content-between">
-        <div>
-          <h5 class="fw-bold text-white mb-2">Ayo Berpartisipasi!</h5>
-          <p class="small text-white-50 mb-4">Sampaikan ide, kritik, dan saran Anda untuk kemajuan lingkungan RT/RW kita bersama.</p>
+      <div class="cta-gradient-card p-4 h-100 d-flex flex-column justify-content-between shadow-sm">
+        <div class="position-relative">
+          <span
+            class="d-inline-flex align-items-center justify-content-center rounded-3 mb-3"
+            style="width: 44px; height: 44px; background: rgba(255,255,255,0.18);"
+          >
+            <i class="fa-solid fa-comments fa-lg"></i>
+          </span>
+          <h5 class="fw-bold font-display text-white mb-2">Ayo Berpartisipasi!</h5>
+          <p class="small opacity-75 mb-4">
+            Sampaikan ide, kritik, laporan fasilitas, maupun saran Anda demi lingkungan {appState.settings.rt_name} yang lebih nyaman.
+          </p>
         </div>
-        <button class="btn btn-light text-primary fw-bold w-100" onclick={() => (activePublicModal = 'aduan')}>
-          Sampaikan Sekarang
+        <button
+          type="button"
+          class="btn bg-white text-dark fw-bold w-100 py-2 rounded-3 shadow-sm position-relative"
+          onclick={() => (activePublicModal = 'aduan')}
+        >
+          Sampaikan Sekarang <i class="fa-solid fa-arrow-right ms-1 text-accent"></i>
         </button>
       </div>
     </div>
-  </div>
+  </section>
 
-  <!-- Transparansi Keuangan & Aset -->
-  <div id="section-transparansi" class="mb-5">
+  <!-- Transparansi Keuangan & Inventaris Aset -->
+  <section id="section-transparansi" class="mb-5">
     <div class="text-center mb-4">
-      <h3 class="fw-bold">Transparansi Keuangan & Aset RT/RW</h3>
-      <p class="text-muted small">Laporan keterbukaan dana kas dan inventaris perlengkapan warga.</p>
+      <span class="ap-badge ap-badge-accent mb-2">Transparansi Publik</span>
+      <h3 class="fw-bold font-display text-ink mb-1">Keuangan & Inventaris Aset RT/RW</h3>
+      <p class="text-ink-secondary small mb-0">Laporan keterbukaan dana kas dan status perlengkapan warga secara langsung.</p>
     </div>
 
     <div class="row g-4">
       <div class="col-12 col-lg-6">
-        <div class="landing-card p-4 h-100 mb-0">
-          <div class="fw-bold mb-3">💰 Arus Keuangan Kas RT</div>
-          <div class="bg-light rounded-4 p-4 text-center mb-3 border-start border-4 border-primary">
-            <span class="text-muted small fw-bold d-block">Total Saldo Kas RT/RW</span>
-            <span class="fw-extrabold text-primary fs-1">{formatRupiah(totalSaldo)}</span>
+        <div class="ap-card p-4 h-100">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <h6 class="fw-bold font-display text-ink mb-0">
+              <i class="fa-solid fa-coins text-accent me-2"></i>Arus Keuangan Kas RT
+            </h6>
+            <span class="ap-badge ap-badge-success">Terverifikasi</span>
           </div>
+
+          <div class="ap-well p-4 text-center mb-3" style="border-left: 4px solid var(--accent);">
+            <span class="text-ink-muted small fw-semibold d-block mb-1">Total Saldo Kas RT/RW</span>
+            <span class="fw-bold font-display text-accent fs-1 tabular-nums">{formatRupiah(totalSaldo)}</span>
+          </div>
+
           <div class="row g-3 mb-3">
             <div class="col-6">
-              <div class="border rounded-4 p-3">
-                <small class="text-muted d-block">Total Pemasukan</small>
-                <span class="fw-bold text-success fs-5">{formatRupiah(totalPemasukan)}</span>
+              <div class="ap-well p-3">
+                <small class="text-ink-muted d-block">Total Pemasukan</small>
+                <span class="fw-bold font-display text-success fs-5 tabular-nums">{formatRupiah(totalPemasukan)}</span>
               </div>
             </div>
             <div class="col-6">
-              <div class="border rounded-4 p-3">
-                <small class="text-muted d-block">Total Pengeluaran</small>
-                <span class="fw-bold text-danger fs-5">{formatRupiah(totalPengeluaran)}</span>
+              <div class="ap-well p-3">
+                <small class="text-ink-muted d-block">Total Pengeluaran</small>
+                <span class="fw-bold font-display text-danger fs-5 tabular-nums">{formatRupiah(totalPengeluaran)}</span>
               </div>
             </div>
           </div>
-          <div class="small fw-semibold mb-2">Pengeluaran Terakhir:</div>
-          {#each appState.kasKeluar.slice(0, 3) as k}
-            <div class="d-flex justify-content-between border-bottom py-1 small">
-              <span>{k.keperluan}</span>
-              <span class="text-danger fw-semibold">-{formatRupiah(k.jumlah)}</span>
+
+          <!-- SVG Cashflow Summary Bar -->
+          <div class="mb-3">
+            <div class="d-flex justify-content-between small text-ink-muted mb-1 tabular-nums">
+              <span>Rasio Masuk ({rasioMasuk}%)</span>
+              <span>Keluar ({100 - rasioMasuk}%)</span>
             </div>
+            <svg viewBox="0 0 400 10" class="w-100 rounded-pill overflow-hidden" style="height: 10px;" role="img" aria-label="Rasio Pemasukan dan Pengeluaran">
+              <rect x="0" y="0" width="400" height="10" fill="var(--rose-soft)" />
+              <rect x="0" y="0" width={Math.round((rasioMasuk / 100) * 400)} height="10" fill="var(--emerald)" />
+            </svg>
+          </div>
+
+          <div class="small fw-semibold text-ink mb-2">Pengeluaran Terakhir:</div>
+          {#each appState.kasKeluar.slice(0, 3) as k (k.id_keluar)}
+            <div class="d-flex justify-content-between align-items-center py-2 border-bottom small" style="border-color: var(--border-subtle) !important;">
+              <div class="min-w-0 pe-2">
+                <div class="text-ink fw-medium text-truncate">{k.keperluan}</div>
+                <small class="text-ink-muted tabular-nums" style="font-size: 0.72rem;">{k.tanggal_keluar} • {k.kategori}</small>
+              </div>
+              <span class="text-danger fw-bold tabular-nums text-nowrap">-{formatRupiah(k.jumlah)}</span>
+            </div>
+          {:else}
+            <div class="text-ink-muted small">Belum ada catatan pengeluaran.</div>
           {/each}
         </div>
       </div>
 
       <div class="col-12 col-lg-6">
-        <div class="landing-card p-4 h-100 mb-0">
-          <div class="fw-bold mb-3">📦 Inventaris Aset RT/RW</div>
-          <div class="table-responsive">
-            <table class="table table-sm align-middle mb-0">
-              <thead class="table-light">
+        <div class="ap-card h-100 overflow-hidden d-flex flex-column">
+          <div class="ap-card-header">
+            <h6 class="fw-bold font-display text-ink mb-0">
+              <i class="fa-solid fa-boxes-stacked text-accent me-2"></i>Inventaris Aset RT/RW
+            </h6>
+            <span class="ap-badge ap-badge-neutral tabular-nums">{appState.aset.length} Item</span>
+          </div>
+          <div class="table-responsive flex-grow-1">
+            <table class="table ap-table">
+              <thead>
                 <tr>
                   <th>Nama Barang</th>
-                  <th>Total</th>
-                  <th>Tersedia</th>
+                  <th>Ketersediaan</th>
                   <th>Status</th>
                 </tr>
               </thead>
               <tbody>
-                {#each appState.aset as a}
+                {#each appState.aset as a (a.id_aset)}
+                  {@const pct = a.jumlah_total > 0 ? Math.round((a.jumlah_tersedia / a.jumlah_total) * 100) : 0}
                   <tr>
-                    <td class="fw-medium">{a.nama_barang}</td>
-                    <td>{a.jumlah_total}</td>
-                    <td>{a.jumlah_tersedia}</td>
                     <td>
-                      <span class="badge {a.jumlah_tersedia > 0 ? 'bg-success-subtle text-success' : 'bg-warning-subtle text-warning'}">
+                      <div class="fw-semibold text-ink">{a.nama_barang}</div>
+                      <small class="text-ink-muted" style="font-size: 0.74rem;">{a.keterangan_lokasi}</small>
+                    </td>
+                    <td style="min-width: 140px;">
+                      <div class="d-flex justify-content-between small tabular-nums mb-1">
+                        <span class="fw-semibold text-ink">{a.jumlah_tersedia}/{a.jumlah_total}</span>
+                        <span class="text-ink-muted">{pct}%</span>
+                      </div>
+                      <div class="progress rounded-pill" style="height: 6px; background: var(--bg-well);">
+                        <div
+                          class="progress-bar rounded-pill"
+                          style="width: {pct}%; background: {a.jumlah_tersedia > 0 ? 'var(--emerald)' : 'var(--amber)'};"
+                        ></div>
+                      </div>
+                    </td>
+                    <td>
+                      <span class="ap-badge {a.jumlah_tersedia > 0 ? 'ap-badge-success' : 'ap-badge-warning'}">
                         {a.jumlah_tersedia > 0 ? 'TERSEDIA' : 'DIPINJAM'}
                       </span>
                     </td>
+                  </tr>
+                {:else}
+                  <tr>
+                    <td colspan="3" class="text-center py-4 text-ink-muted small">Belum ada data inventaris aset.</td>
                   </tr>
                 {/each}
               </tbody>
@@ -266,111 +464,172 @@
         </div>
       </div>
     </div>
-  </div>
+  </section>
 
-  <!-- UMKM Warga -->
-  <div id="section-umkm" class="mb-4">
-    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-      <h4 class="fw-bold mb-0"><i class="fa-solid fa-store text-primary me-2"></i>Direktori UMKM Warga</h4>
-      <input type="text" class="form-control form-control-sm" style="max-width: 260px;" placeholder="Cari usaha warga..." bind:value={searchUmkm} />
+  <!-- Direktori UMKM Warga -->
+  <section id="section-umkm" class="mb-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
+      <div>
+        <h4 class="fw-bold font-display text-ink mb-1">
+          <i class="fa-solid fa-store text-accent me-2"></i>Direktori UMKM Warga
+        </h4>
+        <small class="text-ink-secondary">Dukung usaha produktif tetangga di lingkungan {appState.settings.rt_name}</small>
+      </div>
+      <div class="input-icon-wrap" style="min-width: 260px;">
+        <i class="fa-solid fa-magnifying-glass"></i>
+        <input
+          type="text"
+          class="form-control"
+          placeholder="Cari usaha, kategori, pemilik..."
+          bind:value={searchUmkm}
+        />
+      </div>
     </div>
+
     <div class="row g-3">
-      {#each filteredUmkm as u}
+      {#each filteredUmkm as u (u.id_umkm)}
         <div class="col-12 col-md-6 col-lg-4">
-          <div class="card border-0 shadow-sm rounded-4 h-100 p-3">
-            <span class="badge bg-primary-subtle text-primary align-self-start mb-2">{u.kategori_usaha}</span>
-            <h6 class="fw-bold mb-1">{u.nama_usaha}</h6>
-            <p class="text-muted small mb-2">{u.deskripsi}</p>
-            <div class="mt-auto small text-secondary">
-              <i class="fa-solid fa-user me-1"></i> {u.nama_pemilik} • {u.alamat_lokasi}
+          <div class="ap-card ap-card-hover p-4 h-100 d-flex flex-column">
+            <div class="d-flex justify-content-between align-items-start mb-2">
+              <span class="ap-badge ap-badge-accent">{u.kategori_usaha}</span>
+              <span class="ap-badge ap-badge-neutral">{u.alamat_lokasi}</span>
             </div>
+            <h6 class="fw-bold font-display text-ink mb-1">{u.nama_usaha}</h6>
+            <p class="text-ink-secondary small mb-3 flex-grow-1">{u.deskripsi}</p>
+            <div class="pt-2 border-top d-flex align-items-center justify-content-between small text-ink-muted" style="border-color: var(--border-subtle) !important;">
+              <span><i class="fa-regular fa-user me-1"></i>{u.nama_pemilik}</span>
+              {#if u.no_hp}
+                <span class="tabular-nums"><i class="fa-brands fa-whatsapp text-success me-1"></i>{u.no_hp}</span>
+              {/if}
+            </div>
+          </div>
+        </div>
+      {:else}
+        <div class="col-12">
+          <div class="ap-card p-5 text-center text-ink-muted small">
+            Tidak ditemukan UMKM yang sesuai dengan pencarian "{searchUmkm}".
           </div>
         </div>
       {/each}
     </div>
-  </div>
+  </section>
 </div>
 
-<footer class="bg-white border-top py-4 text-center text-muted small">
-  &copy; 2026 Portal {appState.settings.rt_name} Digital. Dibangun dengan Svelte 5.
+<footer class="py-4 text-center text-ink-muted small border-top" style="background: var(--bg-surface); border-color: var(--border) !important;">
+  &copy; 2026 Portal <strong class="text-ink">{appState.settings.rt_name}</strong> Digital. Dibangun dengan Svelte 5.
 </footer>
 
-<!-- Modal Public Surat -->
+<!-- Glass-Backdrop Modal: Permohonan Surat -->
 {#if activePublicModal === 'surat'}
-  <div class="modal d-block" style="background: rgba(0,0,0,0.5);">
-    <div class="modal-dialog modal-dialog-centered">
-      <div class="modal-content border-0 shadow-lg">
-        <div class="modal-header bg-primary text-white">
-          <h5 class="modal-title fw-bold">Permohonan Surat Pengantar</h5>
-          <button type="button" class="btn-close btn-close-white" onclick={() => (activePublicModal = null)}></button>
+  <div
+    class="ap-modal-backdrop"
+    role="presentation"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) activePublicModal = null;
+    }}
+  >
+    <div class="ap-modal-card" role="dialog" aria-modal="true" aria-label="Permohonan Surat Pengantar">
+      <div class="ap-modal-header">
+        <div class="d-flex align-items-center gap-2">
+          <span class="ap-kpi-icon accent" style="width: 36px; height: 36px;">
+            <i class="fa-solid fa-file-signature"></i>
+          </span>
+          <div>
+            <h5 class="fw-bold font-display mb-0">Permohonan Surat Pengantar</h5>
+            <small class="text-ink-muted">Pengajuan online ke pengurus {appState.settings.rt_name}</small>
+          </div>
         </div>
-        <form onsubmit={submitSurat}>
-          <div class="modal-body">
-            <div class="mb-2">
-              <label class="form-label small fw-semibold">Nama Lengkap</label>
-              <input type="text" class="form-control" bind:value={suratForm.nama_pemohon} required />
-            </div>
-            <div class="mb-2">
-              <label class="form-label small fw-semibold">NIK / No. Rumah</label>
-              <input type="text" class="form-control" bind:value={suratForm.nik_no_rumah} placeholder="Contoh: 3271... / A-01" required />
-            </div>
-            <div class="mb-2">
-              <label class="form-label small fw-semibold">No. WhatsApp</label>
-              <input type="text" class="form-control" bind:value={suratForm.no_wa} required />
-            </div>
-            <div class="mb-2">
-              <label class="form-label small fw-semibold">Keperluan Surat</label>
-              <select class="form-select" bind:value={suratForm.jenis_layanan}>
-                {#each appState.settings.kategori_surat as k}
-                  <option value={k}>{k}</option>
-                {/each}
-              </select>
-            </div>
-          </div>
-          <div class="modal-footer bg-light">
-            <button type="button" class="btn btn-secondary" onclick={() => (activePublicModal = null)}>Batal</button>
-            <button type="submit" class="btn btn-primary">Kirim Permohonan</button>
-          </div>
-        </form>
+        <button type="button" class="btn-icon-sm" aria-label="Tutup" onclick={() => (activePublicModal = null)}>
+          <i class="fa-solid fa-xmark"></i>
+        </button>
       </div>
+      <form onsubmit={submitSurat}>
+        <div class="ap-modal-body">
+          <div class="mb-3">
+            <label class="form-label small fw-semibold" for="suratNama">Nama Lengkap</label>
+            <input id="suratNama" type="text" class="form-control" bind:value={suratForm.nama_pemohon} required />
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold" for="suratNik">NIK / No. Rumah</label>
+            <input
+              id="suratNik"
+              type="text"
+              class="form-control"
+              bind:value={suratForm.nik_no_rumah}
+              placeholder="Contoh: 3271... / A-01"
+              required
+            />
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold" for="suratWa">No. WhatsApp</label>
+            <input id="suratWa" type="text" class="form-control" bind:value={suratForm.no_wa} required />
+          </div>
+          <div class="mb-1">
+            <label class="form-label small fw-semibold" for="suratJenis">Keperluan Surat</label>
+            <select id="suratJenis" class="form-select" bind:value={suratForm.jenis_layanan}>
+              {#each appState.settings.kategori_surat as k}
+                <option value={k}>{k}</option>
+              {/each}
+            </select>
+          </div>
+        </div>
+        <div class="ap-modal-footer">
+          <button type="button" class="btn btn-surface" onclick={() => (activePublicModal = null)}>Batal</button>
+          <button type="submit" class="btn btn-primary px-4">Kirim Permohonan</button>
+        </div>
+      </form>
     </div>
   </div>
 {/if}
 
-<!-- Modal Public Aduan -->
+<!-- Glass-Backdrop Modal: Pengaduan & Saran -->
 {#if activePublicModal === 'aduan'}
-  <div class="modal d-block" style="background: rgba(0,0,0,0.5);">
-    <div class="modal-dialog modal-dialog-centered">
-      <div class="modal-content border-0 shadow-lg">
-        <div class="modal-header bg-danger text-white">
-          <h5 class="modal-title fw-bold">Pengaduan & Saran Warga</h5>
-          <button type="button" class="btn-close btn-close-white" onclick={() => (activePublicModal = null)}></button>
+  <div
+    class="ap-modal-backdrop"
+    role="presentation"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) activePublicModal = null;
+    }}
+  >
+    <div class="ap-modal-card" role="dialog" aria-modal="true" aria-label="Pengaduan dan Saran Warga">
+      <div class="ap-modal-header">
+        <div class="d-flex align-items-center gap-2">
+          <span class="ap-kpi-icon rose" style="width: 36px; height: 36px;">
+            <i class="fa-solid fa-bullhorn"></i>
+          </span>
+          <div>
+            <h5 class="fw-bold font-display mb-0">Pengaduan & Saran Warga</h5>
+            <small class="text-ink-muted">Laporan Anda langsung masuk ke panel pengurus</small>
+          </div>
         </div>
-        <form onsubmit={submitAduan}>
-          <div class="modal-body">
-            <div class="mb-2">
-              <label class="form-label small fw-semibold">Nama Pengadu</label>
-              <input type="text" class="form-control" bind:value={aduanForm.nama_pengadu} required />
-            </div>
-            <div class="mb-2">
-              <label class="form-label small fw-semibold">No. WhatsApp</label>
-              <input type="text" class="form-control" bind:value={aduanForm.no_wa} required />
-            </div>
-            <div class="mb-2">
-              <label class="form-label small fw-semibold">Lokasi Kejadian</label>
-              <input type="text" class="form-control" bind:value={aduanForm.lokasi_kejadian} required />
-            </div>
-            <div class="mb-2">
-              <label class="form-label small fw-semibold">Detail Pengaduan / Saran</label>
-              <textarea class="form-control" rows="3" bind:value={aduanForm.detail_pengaduan} required></textarea>
-            </div>
-          </div>
-          <div class="modal-footer bg-light">
-            <button type="button" class="btn btn-secondary" onclick={() => (activePublicModal = null)}>Batal</button>
-            <button type="submit" class="btn btn-danger">Kirim</button>
-          </div>
-        </form>
+        <button type="button" class="btn-icon-sm" aria-label="Tutup" onclick={() => (activePublicModal = null)}>
+          <i class="fa-solid fa-xmark"></i>
+        </button>
       </div>
+      <form onsubmit={submitAduan}>
+        <div class="ap-modal-body">
+          <div class="mb-3">
+            <label class="form-label small fw-semibold" for="aduanNama">Nama Pengadu</label>
+            <input id="aduanNama" type="text" class="form-control" bind:value={aduanForm.nama_pengadu} required />
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold" for="aduanWa">No. WhatsApp</label>
+            <input id="aduanWa" type="text" class="form-control" bind:value={aduanForm.no_wa} required />
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold" for="aduanLokasi">Lokasi Kejadian</label>
+            <input id="aduanLokasi" type="text" class="form-control" bind:value={aduanForm.lokasi_kejadian} required />
+          </div>
+          <div class="mb-1">
+            <label class="form-label small fw-semibold" for="aduanDetail">Detail Pengaduan / Saran</label>
+            <textarea id="aduanDetail" class="form-control" rows="3" bind:value={aduanForm.detail_pengaduan} required></textarea>
+          </div>
+        </div>
+        <div class="ap-modal-footer">
+          <button type="button" class="btn btn-surface" onclick={() => (activePublicModal = null)}>Batal</button>
+          <button type="submit" class="btn btn-danger px-4 fw-semibold">Kirim Pengaduan</button>
+        </div>
+      </form>
     </div>
   </div>
 {/if}

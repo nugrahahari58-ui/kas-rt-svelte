@@ -1,12 +1,30 @@
 <script>
-  import { appState, saveState, formatRupiah, MONTHS } from '../store.svelte.js';
+  import { appState, saveState, formatRupiah, MONTHS, showToast, requestConfirm } from '../store.svelte.js';
 
   let search = $state('');
   let filterJenis = $state('');
   let modalType = $state(null); // 'masuk' | 'keluar' | null
 
-  let formMasuk = $state({ id_warga: 'EXTERNAL', nama_pembayar: '', bulan: 'Januari', tahun: '2026', kategori: 'Iuran Bulanan', jumlah: 50000, tanggal_bayar: new Date().toISOString().slice(0, 10) });
-  let formKeluar = $state({ keperluan: '', kategori: 'Operasional', jumlah: 0, tanggal_keluar: new Date().toISOString().slice(0, 10) });
+  let formMasuk = $state({
+    id_warga: 'EXTERNAL',
+    nama_pembayar: '',
+    bulan: 'Januari',
+    tahun: '2026',
+    kategori: 'Iuran Bulanan',
+    jumlah: Number(appState.settings.nominal_iuran || 50000),
+    tanggal_bayar: new Date().toISOString().slice(0, 10)
+  });
+
+  let formKeluar = $state({
+    keperluan: '',
+    kategori: 'Operasional',
+    jumlah: 0,
+    tanggal_keluar: new Date().toISOString().slice(0, 10)
+  });
+
+  let totalMasuk = $derived(appState.iuran.reduce((s, i) => s + Number(i.jumlah || 0), 0));
+  let totalKeluar = $derived(appState.kasKeluar.reduce((s, k) => s + Number(k.jumlah || 0), 0));
+  let saldoBersih = $derived(totalMasuk - totalKeluar);
 
   let combinedList = $derived.by(() => {
     const masuk = appState.iuran.map((i) => ({
@@ -28,11 +46,35 @@
     return [...masuk, ...keluar]
       .filter((tx) => {
         const matchJenis = !filterJenis || tx.jenis === filterJenis;
-        const matchSearch = tx.keterangan.toLowerCase().includes(search.toLowerCase()) || tx.kategori.toLowerCase().includes(search.toLowerCase());
+        const q = search.toLowerCase();
+        const matchSearch = tx.keterangan.toLowerCase().includes(q) || tx.kategori.toLowerCase().includes(q);
         return matchJenis && matchSearch;
       })
       .sort((a, b) => (b.tanggal || '').localeCompare(a.tanggal || ''));
   });
+
+  function openMasuk() {
+    formMasuk = {
+      id_warga: 'EXTERNAL',
+      nama_pembayar: '',
+      bulan: 'Januari',
+      tahun: '2026',
+      kategori: appState.settings.kategori_pemasukan[0] || 'Iuran Bulanan',
+      jumlah: Number(appState.settings.nominal_iuran || 50000),
+      tanggal_bayar: new Date().toISOString().slice(0, 10)
+    };
+    modalType = 'masuk';
+  }
+
+  function openKeluar() {
+    formKeluar = {
+      keperluan: '',
+      kategori: appState.settings.kategori_pengeluaran[0] || 'Operasional',
+      jumlah: 0,
+      tanggal_keluar: new Date().toISOString().slice(0, 10)
+    };
+    modalType = 'keluar';
+  }
 
   function simpanMasuk(e) {
     e.preventDefault();
@@ -40,11 +82,13 @@
     appState.iuran.unshift({
       id_iuran: 'TX-I-' + String(appState.iuran.length + 1).padStart(3, '0'),
       ...formMasuk,
+      jumlah: Number(formMasuk.jumlah || 0),
       nama_pembayar: w ? w.nama : formMasuk.nama_pembayar || 'Pihak Luar',
       petugas: appState.user.username
     });
     saveState();
     modalType = null;
+    showToast(`Pemasukan ${formatRupiah(formMasuk.jumlah)} berhasil dicatat.`, 'success');
   }
 
   function simpanKeluar(e) {
@@ -52,178 +96,271 @@
     appState.kasKeluar.unshift({
       id_keluar: 'TX-K-' + String(appState.kasKeluar.length + 1).padStart(3, '0'),
       ...formKeluar,
+      jumlah: Number(formKeluar.jumlah || 0),
       petugas: appState.user.username
     });
     saveState();
     modalType = null;
+    showToast(`Pengeluaran ${formatRupiah(formKeluar.jumlah)} berhasil dicatat.`, 'success');
   }
 
   function hapusTx(tx) {
-    if (!confirm('Hapus transaksi ini?')) return;
-    if (tx.jenis === 'Pemasukan') {
-      appState.iuran = appState.iuran.filter((i) => i.id_iuran !== tx.id);
-    } else {
-      appState.kasKeluar = appState.kasKeluar.filter((k) => k.id_keluar !== tx.id);
-    }
-    saveState();
+    requestConfirm({
+      title: 'Hapus Transaksi Kas?',
+      message: `Transaksi ${tx.jenis} "${tx.keterangan}" sebesar ${formatRupiah(tx.jumlah)} akan dihapus dari buku kas.`,
+      confirmText: 'Ya, Hapus',
+      variant: 'danger',
+      onConfirm: () => {
+        if (tx.jenis === 'Pemasukan') {
+          appState.iuran = appState.iuran.filter((i) => i.id_iuran !== tx.id);
+        } else {
+          appState.kasKeluar = appState.kasKeluar.filter((k) => k.id_keluar !== tx.id);
+        }
+        saveState();
+        showToast('Transaksi berhasil dihapus.', 'warning');
+      }
+    });
   }
+
+  $effect(() => {
+    function onKey(e) {
+      if (e.key === 'Escape' && modalType) modalType = null;
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 </script>
 
-<div class="card border-0 shadow-sm rounded-3 mb-4">
-  <div class="card-body d-flex flex-wrap gap-2 align-items-center justify-content-between">
-    <div class="d-flex flex-wrap gap-2">
-      <input type="text" class="form-control" style="max-width: 240px;" placeholder="Cari transaksi..." bind:value={search} />
+<!-- Summary Strip -->
+<div class="row g-3 mb-4">
+  <div class="col-12 col-md-4">
+    <div class="ap-card p-3 d-flex align-items-center justify-content-between">
+      <div>
+        <small class="text-ink-muted d-block">Total Pemasukan</small>
+        <div class="fw-bold font-display fs-5 text-success tabular-nums">{formatRupiah(totalMasuk)}</div>
+      </div>
+      <span class="ap-kpi-icon emerald"><i class="fa-solid fa-arrow-down"></i></span>
+    </div>
+  </div>
+  <div class="col-12 col-md-4">
+    <div class="ap-card p-3 d-flex align-items-center justify-content-between">
+      <div>
+        <small class="text-ink-muted d-block">Total Pengeluaran</small>
+        <div class="fw-bold font-display fs-5 text-danger tabular-nums">{formatRupiah(totalKeluar)}</div>
+      </div>
+      <span class="ap-kpi-icon rose"><i class="fa-solid fa-arrow-up-right-from-square"></i></span>
+    </div>
+  </div>
+  <div class="col-12 col-md-4">
+    <div class="ap-card p-3 d-flex align-items-center justify-content-between">
+      <div>
+        <small class="text-ink-muted d-block">Saldo Kas Bersih</small>
+        <div class="fw-bold font-display fs-5 text-accent tabular-nums">{formatRupiah(saldoBersih)}</div>
+      </div>
+      <span class="ap-kpi-icon accent"><i class="fa-solid fa-scale-balanced"></i></span>
+    </div>
+  </div>
+</div>
+
+<!-- Filter & Action Toolbar -->
+<div class="ap-card mb-4">
+  <div class="p-3 d-flex flex-wrap gap-2 align-items-center justify-content-between">
+    <div class="d-flex flex-wrap gap-2 flex-grow-1">
+      <div class="input-icon-wrap" style="min-width: 220px;">
+        <i class="fa-solid fa-magnifying-glass"></i>
+        <input type="text" class="form-control" placeholder="Cari transaksi atau kategori..." bind:value={search} />
+      </div>
       <select class="form-select" style="max-width: 180px;" bind:value={filterJenis}>
         <option value="">Semua Aliran</option>
         <option value="Pemasukan">Pemasukan</option>
         <option value="Pengeluaran">Pengeluaran</option>
       </select>
     </div>
-    <div class="d-flex gap-2">
-      <button class="btn btn-success" onclick={() => (modalType = 'masuk')}>
+    <div class="d-flex flex-wrap gap-2">
+      <button type="button" class="btn btn-success fw-semibold px-3" onclick={openMasuk}>
         <i class="fa-solid fa-wallet me-1"></i> Catat Pemasukan
       </button>
-      <button class="btn btn-danger" onclick={() => (modalType = 'keluar')}>
+      <button type="button" class="btn btn-danger fw-semibold px-3" onclick={openKeluar}>
         <i class="fa-solid fa-arrow-up-from-bracket me-1"></i> Catat Pengeluaran
       </button>
     </div>
   </div>
 </div>
 
-<div class="table-responsive bg-white rounded-3 shadow-sm">
-  <table class="table align-middle table-hover mb-0">
-    <thead class="table-light">
-      <tr>
-        <th>Tanggal</th>
-        <th>Aliran</th>
-        <th>Keterangan</th>
-        <th>Kategori</th>
-        <th class="text-end">Nominal</th>
-        <th class="text-center">Aksi</th>
-      </tr>
-    </thead>
-    <tbody>
-      {#each combinedList as tx (tx.id)}
+<!-- Unified Ledger Table -->
+<div class="ap-table-wrap">
+  <div class="table-responsive">
+    <table class="table ap-table table-hover">
+      <thead>
         <tr>
-          <td class="small text-muted">{tx.tanggal}</td>
-          <td>
-            <span class="badge {tx.jenis === 'Pemasukan' ? 'bg-success-subtle text-success' : 'bg-danger-subtle text-danger'}">
-              {tx.jenis}
-            </span>
-          </td>
-          <td class="fw-medium">{tx.keterangan}</td>
-          <td><span class="badge bg-light text-dark border">{tx.kategori}</span></td>
-          <td class="text-end fw-bold {tx.jenis === 'Pemasukan' ? 'text-success' : 'text-danger'}">
-            {tx.jenis === 'Pemasukan' ? '+' : '-'}{formatRupiah(tx.jumlah)}
-          </td>
-          <td class="text-center">
-            <button class="btn btn-sm btn-light border text-danger" onclick={() => hapusTx(tx)}>
-              <i class="fa-solid fa-trash"></i>
-            </button>
-          </td>
+          <th>Tanggal</th>
+          <th>Aliran</th>
+          <th>Keterangan</th>
+          <th>Kategori</th>
+          <th class="text-end">Nominal</th>
+          <th class="text-center">Aksi</th>
         </tr>
-      {/each}
-    </tbody>
-  </table>
+      </thead>
+      <tbody>
+        {#each combinedList as tx (tx.id)}
+          <tr>
+            <td class="small text-ink-muted tabular-nums text-nowrap">{tx.tanggal}</td>
+            <td>
+              <span class="ap-badge {tx.jenis === 'Pemasukan' ? 'ap-badge-success' : 'ap-badge-danger'}">
+                <i class="fa-solid {tx.jenis === 'Pemasukan' ? 'fa-arrow-down' : 'fa-arrow-up'}"></i>
+                {tx.jenis}
+              </span>
+            </td>
+            <td class="fw-medium text-ink">{tx.keterangan}</td>
+            <td><span class="ap-badge ap-badge-neutral">{tx.kategori}</span></td>
+            <td class="text-end fw-bold tabular-nums text-nowrap {tx.jenis === 'Pemasukan' ? 'text-success' : 'text-danger'}">
+              {tx.jenis === 'Pemasukan' ? '+' : '-'}{formatRupiah(tx.jumlah)}
+            </td>
+            <td class="text-center">
+              <button
+                type="button"
+                class="btn-icon-sm danger"
+                aria-label="Hapus transaksi {tx.keterangan}"
+                title="Hapus"
+                onclick={() => hapusTx(tx)}
+              >
+                <i class="fa-solid fa-trash small"></i>
+              </button>
+            </td>
+          </tr>
+        {:else}
+          <tr>
+            <td colspan="6" class="text-center py-5 text-ink-muted small">
+              Tidak ada transaksi kas yang cocok dengan filter.
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
 </div>
 
+<!-- Modal Catat Pemasukan -->
 {#if modalType === 'masuk'}
-  <div class="modal d-block" style="background: rgba(0,0,0,0.5);">
-    <div class="modal-dialog modal-dialog-centered">
-      <div class="modal-content border-0 shadow">
-        <div class="modal-header">
-          <h5 class="modal-title fw-bold">Catat Pemasukan Kas</h5>
-          <button type="button" class="btn-close" onclick={() => (modalType = null)}></button>
+  <div
+    class="ap-modal-backdrop"
+    role="presentation"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) modalType = null;
+    }}
+  >
+    <div class="ap-modal-card" role="dialog" aria-modal="true" aria-label="Catat Pemasukan Kas">
+      <div class="ap-modal-header">
+        <div class="d-flex align-items-center gap-2">
+          <span class="ap-kpi-icon emerald" style="width: 36px; height: 36px;">
+            <i class="fa-solid fa-wallet"></i>
+          </span>
+          <h5 class="fw-bold font-display mb-0">Catat Pemasukan Kas</h5>
         </div>
-        <form onsubmit={simpanMasuk}>
-          <div class="modal-body">
-            <div class="mb-2">
-              <label class="form-label small fw-semibold">Warga Pembayar</label>
-              <select class="form-select" bind:value={formMasuk.id_warga}>
-                <option value="EXTERNAL">-- Pihak Luar / Non-Warga --</option>
-                {#each appState.warga.filter((w) => w.status_warga === 'Aktif') as w}
-                  <option value={w.id_warga}>{w.nama} ({w.no_rumah})</option>
-                {/each}
+        <button type="button" class="btn-icon-sm" aria-label="Tutup" onclick={() => (modalType = null)}>
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <form onsubmit={simpanMasuk}>
+        <div class="ap-modal-body">
+          <div class="mb-3">
+            <label class="form-label small fw-semibold" for="mWarga">Warga Pembayar</label>
+            <select id="mWarga" class="form-select" bind:value={formMasuk.id_warga}>
+              <option value="EXTERNAL">-- Pihak Luar / Non-Warga --</option>
+              {#each appState.warga.filter((w) => (w.status_warga || 'Aktif') === 'Aktif') as w (w.id_warga)}
+                <option value={w.id_warga}>{w.nama} ({w.no_rumah})</option>
+              {/each}
+            </select>
+          </div>
+          {#if formMasuk.id_warga === 'EXTERNAL'}
+            <div class="mb-3">
+              <label class="form-label small fw-semibold" for="mSumber">Nama Sumber Dana</label>
+              <input id="mSumber" type="text" class="form-control" bind:value={formMasuk.nama_pembayar} required />
+            </div>
+          {/if}
+          <div class="row g-3 mb-3">
+            <div class="col-6">
+              <label class="form-label small fw-semibold" for="mBulan">Bulan</label>
+              <select id="mBulan" class="form-select" bind:value={formMasuk.bulan}>
+                {#each MONTHS as m}<option value={m.full}>{m.full}</option>{/each}
               </select>
             </div>
-            {#if formMasuk.id_warga === 'EXTERNAL'}
-              <div class="mb-2">
-                <label class="form-label small fw-semibold">Nama Sumber Dana</label>
-                <input type="text" class="form-control" bind:value={formMasuk.nama_pembayar} required />
-              </div>
-            {/if}
-            <div class="row g-2 mb-2">
-              <div class="col-6">
-                <label class="form-label small fw-semibold">Bulan</label>
-                <select class="form-select" bind:value={formMasuk.bulan}>
-                  {#each MONTHS as m}<option value={m.full}>{m.full}</option>{/each}
-                </select>
-              </div>
-              <div class="col-6">
-                <label class="form-label small fw-semibold">Kategori</label>
-                <select class="form-select" bind:value={formMasuk.kategori}>
-                  {#each appState.settings.kategori_pemasukan as k}<option value={k}>{k}</option>{/each}
-                </select>
-              </div>
-            </div>
-            <div class="row g-2 mb-2">
-              <div class="col-6">
-                <label class="form-label small fw-semibold">Jumlah (Rp)</label>
-                <input type="number" class="form-control" bind:value={formMasuk.jumlah} required />
-              </div>
-              <div class="col-6">
-                <label class="form-label small fw-semibold">Tanggal</label>
-                <input type="date" class="form-control" bind:value={formMasuk.tanggal_bayar} required />
-              </div>
+            <div class="col-6">
+              <label class="form-label small fw-semibold" for="mKat">Kategori</label>
+              <select id="mKat" class="form-select" bind:value={formMasuk.kategori}>
+                {#each appState.settings.kategori_pemasukan as k}<option value={k}>{k}</option>{/each}
+              </select>
             </div>
           </div>
-          <div class="modal-footer bg-light">
-            <button type="button" class="btn btn-secondary" onclick={() => (modalType = null)}>Batal</button>
-            <button type="submit" class="btn btn-success">Simpan</button>
+          <div class="row g-3">
+            <div class="col-6">
+              <label class="form-label small fw-semibold" for="mJumlah">Jumlah (Rp)</label>
+              <input id="mJumlah" type="number" class="form-control tabular-nums" min="1" bind:value={formMasuk.jumlah} required />
+            </div>
+            <div class="col-6">
+              <label class="form-label small fw-semibold" for="mTgl">Tanggal</label>
+              <input id="mTgl" type="date" class="form-control" bind:value={formMasuk.tanggal_bayar} required />
+            </div>
           </div>
-        </form>
-      </div>
+        </div>
+        <div class="ap-modal-footer">
+          <button type="button" class="btn btn-surface" onclick={() => (modalType = null)}>Batal</button>
+          <button type="submit" class="btn btn-success fw-semibold px-4">Simpan Pemasukan</button>
+        </div>
+      </form>
     </div>
   </div>
 {/if}
 
+<!-- Modal Catat Pengeluaran -->
 {#if modalType === 'keluar'}
-  <div class="modal d-block" style="background: rgba(0,0,0,0.5);">
-    <div class="modal-dialog modal-dialog-centered">
-      <div class="modal-content border-0 shadow">
-        <div class="modal-header">
-          <h5 class="modal-title fw-bold">Catat Pengeluaran Kas</h5>
-          <button type="button" class="btn-close" onclick={() => (modalType = null)}></button>
+  <div
+    class="ap-modal-backdrop"
+    role="presentation"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) modalType = null;
+    }}
+  >
+    <div class="ap-modal-card" role="dialog" aria-modal="true" aria-label="Catat Pengeluaran Kas">
+      <div class="ap-modal-header">
+        <div class="d-flex align-items-center gap-2">
+          <span class="ap-kpi-icon rose" style="width: 36px; height: 36px;">
+            <i class="fa-solid fa-arrow-up-from-bracket"></i>
+          </span>
+          <h5 class="fw-bold font-display mb-0">Catat Pengeluaran Kas</h5>
         </div>
-        <form onsubmit={simpanKeluar}>
-          <div class="modal-body">
-            <div class="mb-2">
-              <label class="form-label small fw-semibold">Keperluan</label>
-              <textarea class="form-control" rows="2" bind:value={formKeluar.keperluan} required></textarea>
-            </div>
-            <div class="mb-2">
-              <label class="form-label small fw-semibold">Kategori</label>
-              <select class="form-select" bind:value={formKeluar.kategori}>
-                {#each appState.settings.kategori_pengeluaran as k}<option value={k}>{k}</option>{/each}
-              </select>
-            </div>
-            <div class="row g-2">
-              <div class="col-6">
-                <label class="form-label small fw-semibold">Jumlah (Rp)</label>
-                <input type="number" class="form-control" bind:value={formKeluar.jumlah} required />
-              </div>
-              <div class="col-6">
-                <label class="form-label small fw-semibold">Tanggal</label>
-                <input type="date" class="form-control" bind:value={formKeluar.tanggal_keluar} required />
-              </div>
-            </div>
-          </div>
-          <div class="modal-footer bg-light">
-            <button type="button" class="btn btn-secondary" onclick={() => (modalType = null)}>Batal</button>
-            <button type="submit" class="btn btn-danger">Simpan</button>
-          </div>
-        </form>
+        <button type="button" class="btn-icon-sm" aria-label="Tutup" onclick={() => (modalType = null)}>
+          <i class="fa-solid fa-xmark"></i>
+        </button>
       </div>
+      <form onsubmit={simpanKeluar}>
+        <div class="ap-modal-body">
+          <div class="mb-3">
+            <label class="form-label small fw-semibold" for="kPerlu">Keperluan</label>
+            <textarea id="kPerlu" class="form-control" rows="2" bind:value={formKeluar.keperluan} required></textarea>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold" for="kKat">Kategori</label>
+            <select id="kKat" class="form-select" bind:value={formKeluar.kategori}>
+              {#each appState.settings.kategori_pengeluaran as k}<option value={k}>{k}</option>{/each}
+            </select>
+          </div>
+          <div class="row g-3">
+            <div class="col-6">
+              <label class="form-label small fw-semibold" for="kJumlah">Jumlah (Rp)</label>
+              <input id="kJumlah" type="number" class="form-control tabular-nums" min="1" bind:value={formKeluar.jumlah} required />
+            </div>
+            <div class="col-6">
+              <label class="form-label small fw-semibold" for="kTgl">Tanggal</label>
+              <input id="kTgl" type="date" class="form-control" bind:value={formKeluar.tanggal_keluar} required />
+            </div>
+          </div>
+        </div>
+        <div class="ap-modal-footer">
+          <button type="button" class="btn btn-surface" onclick={() => (modalType = null)}>Batal</button>
+          <button type="submit" class="btn btn-danger fw-semibold px-4">Simpan Pengeluaran</button>
+        </div>
+      </form>
     </div>
   </div>
 {/if}
