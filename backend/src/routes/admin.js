@@ -1,0 +1,1495 @@
+import crypto from 'node:crypto';
+import { Router } from 'express';
+import { getRingkasanKas, query, resolveDefaultOrg, withTransaction } from '../db.js';
+import { isSuperAdminRole, requireAuth, requireSuperAdmin } from '../middleware/auth.js';
+import {
+  bulanToNumber,
+  isUuid,
+  mapAdminIuranDto,
+  mapAdminKasKeluarDto,
+  mapAsetDto,
+  mapCeklistTanpaKasDto,
+  mapGenderToDb,
+  mapHubunganToDb,
+  mapKategoriIuranToDb,
+  mapKawinToDb,
+  mapKondisiAsetToDb,
+  mapPengaduanDto,
+  mapSettingsDto,
+  mapStatusTiketToDb,
+  mapStatusUmkmToDb,
+  mapStatusWargaToDb,
+  mapSuratDto,
+  mapTarifIuranDto,
+  mapTinggalToDb,
+  mapUmkmDto,
+  mapWargaDto,
+  normalizeVisibilitasKeuangan,
+  redactRingkasanKas
+} from '../mappers.js';
+
+const router = Router();
+router.use(requireAuth);
+
+function formatRingkasanForUser(ringkasanKas, org, defaultJenisIuran, user) {
+  if (isSuperAdminRole(user?.role)) return ringkasanKas;
+  const settings = mapSettingsDto(org, defaultJenisIuran);
+  return redactRingkasanKas(ringkasanKas, settings.visibilitas_keuangan);
+}
+
+function todayIso() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function generateTxCode(prefix, dateStr) {
+  const cleanDate = (dateStr || todayIso()).replace(/-/g, '').slice(0, 8);
+  const rand = crypto.randomBytes(3).toString('hex').toUpperCase();
+  return `${prefix}-${cleanDate}-${rand}`;
+}
+
+export function extractBlok(nomorRumah) {
+  if (!nomorRumah) return null;
+  const trimmed = String(nomorRumah).trim();
+  if (!trimmed) return null;
+  const dottedMatch = trimmed.match(/^([A-Za-z]+)\.\s*([0-9]+[A-Za-z]?)/);
+  if (dottedMatch) {
+    return `${dottedMatch[1]}${dottedMatch[2]}`.toUpperCase().slice(0, 20);
+  }
+  const match = trimmed.match(/^([A-Za-z0-9]+)[\s/-]/);
+  return match ? match[1].toUpperCase().slice(0, 20) : trimmed.slice(0, 1).toUpperCase();
+}
+
+function normalizeOptionalValue(val) {
+  if (val == null) return null;
+  const trimmed = String(val).trim();
+  const lower = trimmed.toLowerCase();
+  if (!trimmed || lower === '-' || lower === '--' || lower === 'n/a') {
+    return null;
+  }
+  return trimmed;
+}
+
+async function fetchWargaByIdOrCode(client, orgId, idOrCode) {
+  const baseSelect = `SELECT
+       w.id,
+       w.kode_warga,
+       w.kartu_keluarga_id,
+       kk.nomor_kk,
+       w.nik,
+       w.nama_lengkap,
+       p.nomor_rumah,
+       w.jenis_kelamin,
+       w.agama,
+       w.tanggal_lahir,
+       w.status_tinggal,
+       w.status_perkawinan,
+       w.hubungan_keluarga,
+       w.nomor_hp,
+       w.status_warga,
+       w.kategori_iuran,
+       w.keterangan_iuran
+     FROM warga w
+     INNER JOIN kartu_keluarga kk ON kk.id = w.kartu_keluarga_id
+     LEFT JOIN LATERAL (
+       SELECT pr.nomor_rumah
+       FROM penghuni_properti pp
+       INNER JOIN properti pr ON pr.id = pp.properti_id
+       WHERE pp.kartu_keluarga_id = w.kartu_keluarga_id
+         AND pp.aktif = TRUE
+       ORDER BY pp.tanggal_mulai DESC, pp.dibuat_pada DESC
+       LIMIT 1
+     ) p ON TRUE`;
+
+  const sql = isUuid(idOrCode)
+    ? baseSelect + ' WHERE w.organisasi_id = $1 AND w.id = $2::uuid LIMIT 1'
+    : baseSelect + ' WHERE w.organisasi_id = $1 AND w.kode_warga = $2 LIMIT 1';
+
+  const res = await client.query(sql, [orgId, idOrCode]);
+  return res.rows[0] || null;
+}
+
+async function upsertPropertiAndKk(
+  client,
+  orgId,
+  { nomorRumah, nomorKk, nik, statusTinggalDb, kategoriIuranDb }
+) {
+  const cleanRumah = String(nomorRumah || '').trim();
+  const blok = extractBlok(cleanRumah);
+  const statusHunian =
+    kategoriIuranDb === 'KOSONG'
+      ? 'KOSONG'
+      : statusTinggalDb === 'KONTRAK' || statusTinggalDb === 'KOST'
+        ? 'DISEWAKAN'
+        : 'DIHUNI_PEMILIK';
+
+  let propRes = await client.query(
+    `SELECT id FROM properti WHERE organisasi_id = $1 AND nomor_rumah = $2 LIMIT 1`,
+    [orgId, cleanRumah]
+  );
+  let propertiId = propRes.rows[0]?.id;
+  if (!propertiId) {
+    propRes = await client.query(
+      `INSERT INTO properti (organisasi_id, blok, nomor_rumah, jenis_properti, status_hunian, aktif)
+       VALUES ($1, $2, $3, 'RUMAH_TINGGAL', $4, TRUE)
+       RETURNING id`,
+      [orgId, blok, cleanRumah, statusHunian]
+    );
+    propertiId = propRes.rows[0].id;
+  } else {
+    await client.query(
+      `UPDATE properti
+       SET blok = COALESCE($1, blok),
+           status_hunian = $2
+       WHERE id = $3 AND organisasi_id = $4`,
+      [blok, statusHunian, propertiId, orgId]
+    );
+  }
+
+  let cleanKk = String(nomorKk || '').trim();
+  if (!cleanKk) {
+    const digits = String(nik || '').replace(/\D/g, '');
+    const suffix = digits ? digits.slice(-14) : crypto.randomBytes(4).toString('hex').toUpperCase();
+    cleanKk = `KK-${suffix}`.slice(0, 20);
+  }
+
+  const statusKependudukan = statusTinggalDb === 'TETAP' ? 'WARGA_TETAP' : 'DOMISILI';
+  let kkRes = await client.query(
+    `SELECT id FROM kartu_keluarga WHERE organisasi_id = $1 AND nomor_kk = $2 LIMIT 1`,
+    [orgId, cleanKk]
+  );
+  let kartuKeluargaId = kkRes.rows[0]?.id;
+  if (!kartuKeluargaId) {
+    kkRes = await client.query(
+      `INSERT INTO kartu_keluarga (organisasi_id, nomor_kk, status_kependudukan, aktif)
+       VALUES ($1, $2, $3, TRUE)
+       RETURNING id`,
+      [orgId, cleanKk, statusKependudukan]
+    );
+    kartuKeluargaId = kkRes.rows[0].id;
+  }
+
+  await client.query(
+    `UPDATE penghuni_properti
+     SET aktif = FALSE,
+         tanggal_selesai = GREATEST(tanggal_mulai, CURRENT_DATE)
+     WHERE kartu_keluarga_id = $1
+       AND properti_id <> $2
+       AND aktif = TRUE`,
+    [kartuKeluargaId, propertiId]
+  );
+
+  const hubunganProp =
+    statusTinggalDb === 'KONTRAK' || statusTinggalDb === 'KOST' ? 'PENYEWA' : 'PEMILIK';
+  const existingLink = await client.query(
+    `SELECT id FROM penghuni_properti
+     WHERE properti_id = $1 AND kartu_keluarga_id = $2 AND aktif = TRUE
+     LIMIT 1`,
+    [propertiId, kartuKeluargaId]
+  );
+  if (existingLink.rows.length > 0) {
+    await client.query(
+      `UPDATE penghuni_properti
+       SET jenis_hubungan = $1,
+           diperbarui_pada = NOW()
+       WHERE id = $2`,
+      [hubunganProp, existingLink.rows[0].id]
+    );
+  } else {
+    await client.query(
+      `INSERT INTO penghuni_properti (properti_id, kartu_keluarga_id, jenis_hubungan, tanggal_mulai, aktif)
+       VALUES ($1, $2, $3, CURRENT_DATE, TRUE)`,
+      [propertiId, kartuKeluargaId, hubunganProp]
+    );
+  }
+
+  return { propertiId, kartuKeluargaId, nomorKk: cleanKk };
+}
+
+const NEXT_KODE_SQL = {
+  warga:
+    'SELECT COALESCE(MAX(SUBSTRING(kode_warga FROM $2)::INTEGER), 0) AS max_num FROM warga WHERE organisasi_id = $1',
+  aset:
+    'SELECT COALESCE(MAX(SUBSTRING(kode_aset FROM $2)::INTEGER), 0) AS max_num FROM aset WHERE organisasi_id = $1',
+  umkm:
+    'SELECT COALESCE(MAX(SUBSTRING(kode_umkm FROM $2)::INTEGER), 0) AS max_num FROM umkm WHERE organisasi_id = $1'
+};
+
+async function generateNextKode(client, entityKey, prefix, orgId, padLen = 3) {
+  const sql = NEXT_KODE_SQL[entityKey];
+  if (!sql) {
+    throw new Error('Entitas generator kode tidak dikenal.');
+  }
+  const regexPattern = `^${prefix}-([0-9]+)$`;
+  const res = await client.query(sql, [orgId, regexPattern]);
+  const nextNum = Number(res.rows[0]?.max_num || 0) + 1;
+  return `${prefix}-${String(nextNum).padStart(padLen, '0')}`;
+}
+
+function getWargaLengthError({ noRumah, nik, noHp }) {
+  if (noRumah && noRumah.length > 30) {
+    return 'Nomor rumah maksimal 30 karakter.';
+  }
+  if (nik && nik.length > 16) {
+    return 'NIK maksimal 16 karakter.';
+  }
+  if (noHp && noHp.length > 20) {
+    return 'Nomor HP maksimal 20 karakter.';
+  }
+  return null;
+}
+
+// =============================================================================
+// 1. WARGA CRUD
+// =============================================================================
+
+router.post('/warga', async (req, res, next) => {
+  try {
+    const nik = normalizeOptionalValue(req.body?.nik);
+    const nama = String(req.body?.nama || '').trim();
+    const noRumah = String(req.body?.no_rumah || '').trim();
+    const noKk = String(req.body?.no_kk || '').trim();
+    const jenisKelaminDb = mapGenderToDb(req.body?.jenis_kelamin);
+    const agama = req.body?.agama ? String(req.body.agama).trim() : null;
+    const tanggalLahir = req.body?.tanggal_lahir ? String(req.body.tanggal_lahir).trim() : null;
+    const statusTinggalDb = mapTinggalToDb(req.body?.status_tinggal);
+    const statusKawinDb = mapKawinToDb(req.body?.status_pernikahan);
+    const hubunganDb = mapHubunganToDb(req.body?.posisi_keluarga);
+    const noHp = normalizeOptionalValue(req.body?.no_hp);
+    const statusWargaDb = req.body?.status_warga ? mapStatusWargaToDb(req.body.status_warga) : 'AKTIF';
+    const kategoriIuranDb = mapKategoriIuranToDb(req.body?.kategori_iuran);
+    const rawKeteranganIuran = normalizeOptionalValue(req.body?.keterangan_iuran);
+    const keteranganIuran = rawKeteranganIuran ? rawKeteranganIuran.slice(0, 120) : null;
+
+    if (!nama || !noRumah) {
+      return res.status(400).json({ error: 'Nama lengkap dan nomor rumah wajib diisi.' });
+    }
+    const lengthError = getWargaLengthError({ noRumah, nik, noHp });
+    if (lengthError) {
+      return res.status(400).json({ error: lengthError });
+    }
+    if (!jenisKelaminDb) {
+      return res.status(400).json({ error: 'Jenis kelamin tidak valid.' });
+    }
+    if (!statusWargaDb) {
+      return res.status(400).json({ error: 'Status warga tidak valid.' });
+    }
+
+    const created = await withTransaction(async (client) => {
+      const { org } = await resolveDefaultOrg(client);
+      const { kartuKeluargaId } = await upsertPropertiAndKk(client, org.id, {
+        nomorRumah: noRumah,
+        nomorKk: noKk,
+        nik,
+        statusTinggalDb,
+        kategoriIuranDb
+      });
+
+      const kodeWarga = await generateNextKode(client, 'warga', 'W', org.id, 3);
+
+      const ins = await client.query(
+        `INSERT INTO warga (
+           organisasi_id, kartu_keluarga_id, kode_warga, nik, nama_lengkap,
+           jenis_kelamin, tanggal_lahir, hubungan_keluarga, nomor_hp, agama,
+           status_perkawinan, status_tinggal, status_warga, kategori_iuran, keterangan_iuran
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7::date, $8, $9, $10, $11, $12, $13, $14, $15)
+         RETURNING id`,
+        [
+          org.id,
+          kartuKeluargaId,
+          kodeWarga,
+          nik,
+          nama,
+          jenisKelaminDb,
+          tanggalLahir || null,
+          hubunganDb,
+          noHp,
+          agama,
+          statusKawinDb,
+          statusTinggalDb,
+          statusWargaDb,
+          kategoriIuranDb,
+          keteranganIuran
+        ]
+      );
+
+      const fullRow = await fetchWargaByIdOrCode(client, org.id, ins.rows[0].id);
+      return mapWargaDto(fullRow);
+    });
+
+    return res.status(201).json({ item: created });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.put('/warga/:id', async (req, res, next) => {
+  try {
+    const idParam = String(req.params.id || '').trim();
+    const updated = await withTransaction(async (client) => {
+      const { org } = await resolveDefaultOrg(client);
+      const existing = await fetchWargaByIdOrCode(client, org.id, idParam);
+      if (!existing) {
+        const err = new Error('Data warga tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+
+      const nik =
+        req.body?.nik !== undefined
+          ? normalizeOptionalValue(req.body.nik)
+          : normalizeOptionalValue(existing.nik);
+      const nama = req.body?.nama !== undefined ? String(req.body.nama).trim() : existing.nama_lengkap;
+      const noRumah =
+        req.body?.no_rumah !== undefined ? String(req.body.no_rumah).trim() : existing.nomor_rumah;
+      const noKk = req.body?.no_kk !== undefined ? String(req.body.no_kk).trim() : existing.nomor_kk;
+      const jenisKelaminDb =
+        req.body?.jenis_kelamin !== undefined
+          ? mapGenderToDb(req.body.jenis_kelamin)
+          : existing.jenis_kelamin;
+      const agama = req.body?.agama !== undefined ? String(req.body.agama || '').trim() || null : existing.agama;
+      const tanggalLahir =
+        req.body?.tanggal_lahir !== undefined
+          ? String(req.body.tanggal_lahir || '').trim() || null
+          : existing.tanggal_lahir;
+      const statusTinggalDb =
+        req.body?.status_tinggal !== undefined
+          ? mapTinggalToDb(req.body.status_tinggal)
+          : existing.status_tinggal;
+      const statusKawinDb =
+        req.body?.status_pernikahan !== undefined
+          ? mapKawinToDb(req.body.status_pernikahan)
+          : existing.status_perkawinan;
+      const hubunganDb =
+        req.body?.posisi_keluarga !== undefined
+          ? mapHubunganToDb(req.body.posisi_keluarga)
+          : existing.hubungan_keluarga;
+      const noHp =
+        req.body?.no_hp !== undefined
+          ? normalizeOptionalValue(req.body.no_hp)
+          : normalizeOptionalValue(existing.nomor_hp);
+      const statusWargaDb =
+        req.body?.status_warga !== undefined
+          ? mapStatusWargaToDb(req.body.status_warga)
+          : existing.status_warga;
+      const kategoriIuranDb =
+        req.body?.kategori_iuran !== undefined
+          ? mapKategoriIuranToDb(req.body.kategori_iuran)
+          : existing.kategori_iuran || 'AKTIF';
+      const rawKeteranganIuran =
+        req.body?.keterangan_iuran !== undefined
+          ? normalizeOptionalValue(req.body.keterangan_iuran)
+          : normalizeOptionalValue(existing.keterangan_iuran);
+      const keteranganIuran = rawKeteranganIuran ? rawKeteranganIuran.slice(0, 120) : null;
+
+      if (!nama || !noRumah) {
+        const err = new Error('Nama lengkap dan nomor rumah wajib diisi.');
+        err.status = 400;
+        throw err;
+      }
+      const lengthError = getWargaLengthError({ noRumah, nik, noHp });
+      if (lengthError) {
+        const err = new Error(lengthError);
+        err.status = 400;
+        throw err;
+      }
+      if (!jenisKelaminDb || !statusWargaDb) {
+        const err = new Error('Nilai jenis kelamin atau status warga tidak valid.');
+        err.status = 400;
+        throw err;
+      }
+
+      let kartuKeluargaId = existing.kartu_keluarga_id;
+      const kategoriChanged = kategoriIuranDb !== (existing.kategori_iuran || 'AKTIF');
+      const statusTinggalChanged = statusTinggalDb !== existing.status_tinggal;
+      if (
+        noRumah !== existing.nomor_rumah ||
+        (noKk && noKk !== existing.nomor_kk) ||
+        kategoriChanged ||
+        statusTinggalChanged
+      ) {
+        const linked = await upsertPropertiAndKk(client, org.id, {
+          nomorRumah: noRumah,
+          nomorKk: noKk || existing.nomor_kk,
+          nik,
+          statusTinggalDb,
+          kategoriIuranDb
+        });
+        kartuKeluargaId = linked.kartuKeluargaId;
+      }
+
+      await client.query(
+        `UPDATE warga
+         SET kartu_keluarga_id = $1,
+             nik = $2,
+             nama_lengkap = $3,
+             jenis_kelamin = $4,
+             tanggal_lahir = $5::date,
+             hubungan_keluarga = $6,
+             nomor_hp = $7,
+             agama = $8,
+             status_perkawinan = $9,
+             status_tinggal = $10,
+             status_warga = $11,
+             kategori_iuran = $12,
+             keterangan_iuran = $13
+         WHERE id = $14 AND organisasi_id = $15`,
+        [
+          kartuKeluargaId,
+          nik,
+          nama,
+          jenisKelaminDb,
+          tanggalLahir,
+          hubunganDb,
+          noHp,
+          agama,
+          statusKawinDb,
+          statusTinggalDb,
+          statusWargaDb,
+          kategoriIuranDb,
+          keteranganIuran,
+          existing.id,
+          org.id
+        ]
+      );
+
+      const fullRow = await fetchWargaByIdOrCode(client, org.id, existing.id);
+      return mapWargaDto(fullRow);
+    });
+
+    return res.json({ item: updated });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.patch('/warga/:id/status', async (req, res, next) => {
+  try {
+    const idParam = String(req.params.id || '').trim();
+    const statusDb = mapStatusWargaToDb(req.body?.status_warga);
+    if (!statusDb) {
+      return res.status(400).json({ error: "Status warga harus 'Aktif', 'Pindah', atau 'Meninggal'." });
+    }
+
+    const updated = await withTransaction(async (client) => {
+      const { org } = await resolveDefaultOrg(client);
+      const existing = await fetchWargaByIdOrCode(client, org.id, idParam);
+      if (!existing) {
+        const err = new Error('Data warga tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+
+      await client.query(
+        `UPDATE warga SET status_warga = $1 WHERE id = $2 AND organisasi_id = $3`,
+        [statusDb, existing.id, org.id]
+      );
+
+      const fullRow = await fetchWargaByIdOrCode(client, org.id, existing.id);
+      return mapWargaDto(fullRow);
+    });
+
+    return res.json({ item: updated });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.delete('/warga/:id', async (req, res, next) => {
+  try {
+    const idParam = String(req.params.id || '').trim();
+    const { org } = await resolveDefaultOrg();
+    const byUuid = isUuid(idParam);
+
+    const delSql = byUuid
+      ? 'DELETE FROM warga WHERE organisasi_id = $1 AND id = $2::uuid RETURNING id'
+      : 'DELETE FROM warga WHERE organisasi_id = $1 AND kode_warga = $2 RETURNING id';
+    const del = await query(delSql, [org.id, idParam]);
+
+    if (del.rowCount === 0) {
+      return res.status(404).json({ error: 'Data warga tidak ditemukan.' });
+    }
+    return res.json({ deleted: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// =============================================================================
+// 2. ARUS KAS & CEKLIST IURAN
+// =============================================================================
+
+router.post('/iuran', async (req, res, next) => {
+  try {
+    const idWargaRaw = String(req.body?.id_warga || 'EXTERNAL').trim();
+    const namaPembayarRaw = String(req.body?.nama_pembayar || '').trim();
+    const bulanNum = req.body?.bulan ? bulanToNumber(req.body.bulan) : null;
+    const tahunNum = req.body?.tahun ? Number(req.body.tahun) : null;
+    const kategori = String(req.body?.kategori || '').trim();
+    const jumlah = Number(req.body?.jumlah);
+    const tanggalBayar = String(req.body?.tanggal_bayar || todayIso()).trim();
+
+    if (!kategori || !Number.isFinite(jumlah) || jumlah <= 0) {
+      return res.status(400).json({ error: 'Kategori dan nominal pemasukan (> 0) wajib diisi.' });
+    }
+    if (req.body?.bulan && !bulanNum) {
+      return res.status(400).json({ error: 'Format bulan tidak valid.' });
+    }
+    if (tahunNum !== null && (!Number.isInteger(tahunNum) || tahunNum < 2000 || tahunNum > 2100)) {
+      return res.status(400).json({ error: 'Tahun periode harus antara 2000 sampai 2100.' });
+    }
+
+    const result = await withTransaction(async (client) => {
+      const { org, defaultAkunKas, defaultJenisIuran } = await resolveDefaultOrg(client);
+      if (!defaultAkunKas) {
+        const err = new Error('Akun kas aktif tidak ditemukan.');
+        err.status = 500;
+        throw err;
+      }
+
+      let wargaId = null;
+      let kodeWarga = 'EXTERNAL';
+      let namaPembayar = namaPembayarRaw;
+
+      if (idWargaRaw && idWargaRaw.toUpperCase() !== 'EXTERNAL') {
+        const warga = await fetchWargaByIdOrCode(client, org.id, idWargaRaw);
+        if (warga) {
+          wargaId = warga.id;
+          kodeWarga = warga.kode_warga;
+          if (!namaPembayar) namaPembayar = warga.nama_lengkap;
+        }
+      }
+
+      const kodeTransaksi = generateTxCode('TX-I', tanggalBayar);
+      const keterangan = `Pemasukan ${kategori} - ${namaPembayar || 'Umum'}`;
+
+      const ins = await client.query(
+        `INSERT INTO buku_kas (
+           organisasi_id, akun_kas_id, warga_id, kode_transaksi, jenis_transaksi,
+           kategori, nama_pembayar, bulan_periode, tahun_periode, nominal,
+           tanggal_transaksi, keterangan, dicatat_oleh
+         )
+         VALUES ($1, $2, $3, $4, 'PEMASUKAN', $5, $6, $7::smallint, $8::smallint, $9, $10::date, $11, $12)
+         RETURNING id, kode_transaksi, warga_id, nama_pembayar, bulan_periode, tahun_periode, kategori, nominal, tanggal_transaksi`,
+        [
+          org.id,
+          defaultAkunKas.id,
+          wargaId,
+          kodeTransaksi,
+          kategori,
+          namaPembayar || 'Umum',
+          bulanNum,
+          tahunNum,
+          jumlah,
+          tanggalBayar,
+          keterangan,
+          req.user.id
+        ]
+      );
+
+      const ringkasanKas = formatRingkasanForUser(
+        await getRingkasanKas(client, org.id),
+        org,
+        defaultJenisIuran,
+        req.user
+      );
+      const item = mapAdminIuranDto({
+        ...ins.rows[0],
+        kode_warga: kodeWarga,
+        petugas: req.user.username
+      });
+
+      return { item, ringkasanKas };
+    });
+
+    return res.status(201).json(result);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/iuran/ceklist', async (req, res, next) => {
+  try {
+    const idWargaRaw = String(req.body?.id_warga || '').trim();
+    const bulanNum = bulanToNumber(req.body?.bulan);
+    const tahunNum = Number(req.body?.tahun);
+    const tanggalBayar = String(req.body?.tanggal_bayar || todayIso()).trim();
+    const tanpaKas = Boolean(req.body?.tanpa_kas);
+
+    if (!idWargaRaw || !bulanNum || !Number.isInteger(tahunNum) || tahunNum < 2000 || tahunNum > 2100) {
+      return res.status(400).json({
+        error: 'id_warga, bulan (Januari-Desember / 1-12), dan tahun (2000-2100) wajib diisi.'
+      });
+    }
+
+    const result = await withTransaction(async (client) => {
+      const { org, defaultAkunKas, defaultJenisIuran } = await resolveDefaultOrg(client);
+      if (!defaultAkunKas || !defaultJenisIuran) {
+        const err = new Error('Akun kas atau jenis iuran default belum tersedia di database.');
+        err.status = 500;
+        throw err;
+      }
+
+      const warga = await fetchWargaByIdOrCode(client, org.id, idWargaRaw);
+      if (!warga) {
+        const err = new Error('Data warga tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+
+      if (tanpaKas) {
+        if (!warga.kartu_keluarga_id) {
+          const err = new Error('Warga tidak memiliki Kartu Keluarga aktif.');
+          err.status = 400;
+          throw err;
+        }
+
+        const kategoriIuran = defaultJenisIuran.nama_iuran || 'Iuran Bulanan';
+        const existingKasRes = await client.query(
+          `SELECT id
+           FROM buku_kas
+           WHERE organisasi_id = $1
+             AND warga_id = $2
+             AND jenis_transaksi = 'PEMASUKAN'
+             AND kategori = $3
+             AND bulan_periode = $4::smallint
+             AND tahun_periode = $5::smallint
+           LIMIT 1`,
+          [org.id, warga.id, kategoriIuran, bulanNum, tahunNum]
+        );
+        if (existingKasRes.rows.length > 0) {
+          const err = new Error('Warga sudah tercatat lunas (kas) pada periode tersebut.');
+          err.status = 409;
+          throw err;
+        }
+
+        const propRes = await client.query(
+          `SELECT pp.properti_id
+           FROM penghuni_properti pp
+           WHERE pp.kartu_keluarga_id = $1
+             AND pp.aktif = TRUE
+           ORDER BY pp.tanggal_mulai DESC, pp.dibuat_pada DESC
+           LIMIT 1`,
+          [warga.kartu_keluarga_id]
+        );
+        const propertiId = propRes.rows[0]?.properti_id || null;
+
+        const tarifRes = await client.query(
+          `SELECT g.tarif_iuran_id, g.nominal
+           FROM fn_get_nominal_iuran($1::uuid, make_date($2::int, $3::int, 1)) g
+           LIMIT 1`,
+          [defaultJenisIuran.id, tahunNum, bulanNum]
+        );
+        const tarifIuranId = tarifRes.rows[0]?.tarif_iuran_id || null;
+        const rawNominal = Number(tarifRes.rows[0]?.nominal ?? defaultJenisIuran.nominal_standar ?? 0);
+        const nominal = Number.isFinite(rawNominal) && rawNominal > 0 ? rawNominal : 50000;
+
+        const existingTagihanRes = await client.query(
+          `SELECT id
+           FROM tagihan
+           WHERE organisasi_id = $1
+             AND jenis_iuran_id = $2
+             AND kartu_keluarga_id = $3
+             AND bulan_periode = $4::smallint
+             AND tahun_periode = $5::smallint
+             AND status <> 'DIBATALKAN'
+           LIMIT 1
+           FOR UPDATE`,
+          [org.id, defaultJenisIuran.id, warga.kartu_keluarga_id, bulanNum, tahunNum]
+        );
+
+        let tRow;
+        if (existingTagihanRes.rows.length > 0) {
+          const updRes = await client.query(
+            `UPDATE tagihan
+             SET status = 'LUNAS',
+                 nominal = $1,
+                 tarif_iuran_id = COALESCE($2::uuid, tarif_iuran_id),
+                 properti_id = COALESCE(properti_id, $3::uuid)
+             WHERE id = $4
+             RETURNING id, bulan_periode, tahun_periode, nominal`,
+            [nominal, tarifIuranId, propertiId, existingTagihanRes.rows[0].id]
+          );
+          tRow = updRes.rows[0];
+        } else {
+          const insTagihanRes = await client.query(
+            `INSERT INTO tagihan (
+               organisasi_id, jenis_iuran_id, tarif_iuran_id, properti_id, kartu_keluarga_id,
+               bulan_periode, tahun_periode, nominal, jatuh_tempo, status
+             )
+             VALUES (
+               $1, $2, $3, $4, $5,
+               $6::smallint, $7::smallint, $8, make_date($7::int, $6::int, 10), 'LUNAS'
+             )
+             RETURNING id, bulan_periode, tahun_periode, nominal`,
+            [
+              org.id,
+              defaultJenisIuran.id,
+              tarifIuranId,
+              propertiId,
+              warga.kartu_keluarga_id,
+              bulanNum,
+              tahunNum,
+              nominal
+            ]
+          );
+          tRow = insTagihanRes.rows[0];
+        }
+
+        const ringkasanKas = formatRingkasanForUser(
+          await getRingkasanKas(client, org.id),
+          org,
+          defaultJenisIuran,
+          req.user
+        );
+
+        return {
+          item: null,
+          ceklistTanpaKasItem: mapCeklistTanpaKasDto({
+            id_tagihan: tRow.id,
+            warga_id: warga.id,
+            kode_warga: warga.kode_warga,
+            bulan_periode: tRow.bulan_periode,
+            tahun_periode: tRow.tahun_periode,
+            nominal: tRow.nominal
+          }),
+          tanpa_kas: true,
+          tarif_nominal: Number(tRow.nominal),
+          ringkasanKas
+        };
+      }
+
+      // Panggil fungsi PostgreSQL fn_ceklist_bayar_iuran secara langsung & atomik
+      const fnRes = await client.query(
+        `SELECT * FROM fn_ceklist_bayar_iuran(
+           $1::uuid,
+           $2::uuid,
+           $3::uuid,
+           $4::uuid,
+           $5::smallint,
+           $6::smallint,
+           $7::date,
+           $8::uuid,
+           $9::varchar
+         )`,
+        [
+          org.id,
+          warga.id,
+          defaultJenisIuran.id,
+          defaultAkunKas.id,
+          bulanNum,
+          tahunNum,
+          tanggalBayar,
+          req.user.id,
+          req.user.username
+        ]
+      );
+
+      const fnRow = fnRes.rows[0];
+      const bkRes = await client.query(
+        `SELECT
+           bk.id,
+           bk.kode_transaksi,
+           bk.warga_id,
+           w.kode_warga,
+           w.nama_lengkap AS nama_warga,
+           bk.nama_pembayar,
+           bk.bulan_periode,
+           bk.tahun_periode,
+           bk.kategori,
+           bk.nominal,
+           bk.tanggal_transaksi,
+           COALESCE(u.username, $2) AS petugas
+         FROM buku_kas bk
+         LEFT JOIN warga w ON w.id = bk.warga_id
+         LEFT JOIN pengguna u ON u.id = bk.dicatat_oleh
+         WHERE bk.id = $1`,
+        [fnRow.buku_kas_id, req.user.username]
+      );
+
+      const ringkasanKas = formatRingkasanForUser(
+        await getRingkasanKas(client, org.id),
+        org,
+        defaultJenisIuran,
+        req.user
+      );
+      return {
+        item: mapAdminIuranDto(bkRes.rows[0]),
+        ceklistTanpaKasItem: null,
+        tanpa_kas: false,
+        tarif_nominal: Number(fnRow.nominal),
+        ringkasanKas
+      };
+    });
+
+    return res.status(201).json(result);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.delete('/iuran/ceklist', async (req, res, next) => {
+  try {
+    const src = req.body && Object.keys(req.body).length > 0 ? req.body : req.query;
+    const idWargaRaw = String(src?.id_warga || '').trim();
+    const bulanNum = bulanToNumber(src?.bulan);
+    const tahunNum = Number(src?.tahun);
+
+    if (!idWargaRaw || !bulanNum || !Number.isInteger(tahunNum)) {
+      return res.status(400).json({ error: 'id_warga, bulan, dan tahun wajib diisi.' });
+    }
+
+    const result = await withTransaction(async (client) => {
+      const { org, defaultJenisIuran } = await resolveDefaultOrg(client);
+      const warga = await fetchWargaByIdOrCode(client, org.id, idWargaRaw);
+      if (!warga) {
+        const err = new Error('Data warga tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+
+      const kategoriIuran = defaultJenisIuran?.nama_iuran || 'Iuran Bulanan';
+
+      const delRes = await client.query(
+        `DELETE FROM buku_kas
+         WHERE organisasi_id = $1
+           AND warga_id = $2
+           AND jenis_transaksi = 'PEMASUKAN'
+           AND kategori = $3
+           AND bulan_periode = $4::smallint
+           AND tahun_periode = $5::smallint
+         RETURNING id, tagihan_id`,
+        [org.id, warga.id, kategoriIuran, bulanNum, tahunNum]
+      );
+
+      let tagihanCancelCount = 0;
+
+      const tagihanIds = delRes.rows.map((r) => r.tagihan_id).filter(Boolean);
+      if (tagihanIds.length > 0) {
+        const cancelByIdsRes = await client.query(
+          `UPDATE tagihan
+           SET status = 'DIBATALKAN'
+           WHERE id = ANY($1::uuid[])
+             AND status <> 'DIBATALKAN'
+           RETURNING id`,
+          [tagihanIds]
+        );
+        tagihanCancelCount += cancelByIdsRes.rowCount;
+      }
+
+      if (defaultJenisIuran && warga.kartu_keluarga_id) {
+        const cancelByPeriodRes = await client.query(
+          `UPDATE tagihan
+           SET status = 'DIBATALKAN'
+           WHERE organisasi_id = $1
+             AND jenis_iuran_id = $2
+             AND kartu_keluarga_id = $3
+             AND bulan_periode = $4::smallint
+             AND tahun_periode = $5::smallint
+             AND status <> 'DIBATALKAN'
+           RETURNING id`,
+          [org.id, defaultJenisIuran.id, warga.kartu_keluarga_id, bulanNum, tahunNum]
+        );
+        tagihanCancelCount += cancelByPeriodRes.rowCount;
+      }
+
+      if (delRes.rowCount === 0 && tagihanCancelCount === 0) {
+        const err = new Error('Data pembayaran ceklist iuran untuk periode tersebut tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+
+      const ringkasanKas = formatRingkasanForUser(
+        await getRingkasanKas(client, org.id),
+        org,
+        defaultJenisIuran,
+        req.user
+      );
+      return { deleted: true, hadKas: delRes.rowCount > 0, ringkasanKas };
+    });
+
+    return res.json(result);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.delete('/iuran/:id', async (req, res, next) => {
+  try {
+    const idParam = String(req.params.id || '').trim();
+    const byUuid = isUuid(idParam);
+
+    const result = await withTransaction(async (client) => {
+      const { org, defaultJenisIuran } = await resolveDefaultOrg(client);
+      const delSql = byUuid
+        ? "DELETE FROM buku_kas WHERE organisasi_id = $1 AND jenis_transaksi = 'PEMASUKAN' AND id = $2::uuid RETURNING id, tagihan_id"
+        : "DELETE FROM buku_kas WHERE organisasi_id = $1 AND jenis_transaksi = 'PEMASUKAN' AND kode_transaksi = $2 RETURNING id, tagihan_id";
+      const del = await client.query(delSql, [org.id, idParam]);
+
+      if (del.rowCount === 0) {
+        const err = new Error('Transaksi pemasukan tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+
+      const tagihanId = del.rows[0].tagihan_id;
+      if (tagihanId) {
+        await client.query(`UPDATE tagihan SET status = 'DIBATALKAN' WHERE id = $1`, [tagihanId]);
+      }
+
+      const ringkasanKas = formatRingkasanForUser(
+        await getRingkasanKas(client, org.id),
+        org,
+        defaultJenisIuran,
+        req.user
+      );
+      return { deleted: true, ringkasanKas };
+    });
+
+    return res.json(result);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/kas-keluar', async (req, res, next) => {
+  try {
+    const keperluan = String(req.body?.keperluan || '').trim();
+    const kategori = String(req.body?.kategori || '').trim();
+    const jumlah = Number(req.body?.jumlah);
+    const tanggalKeluar = String(req.body?.tanggal_keluar || todayIso()).trim();
+
+    if (!keperluan || !kategori || !Number.isFinite(jumlah) || jumlah <= 0) {
+      return res.status(400).json({ error: 'Keperluan, kategori, dan nominal pengeluaran (> 0) wajib diisi.' });
+    }
+
+    const result = await withTransaction(async (client) => {
+      const { org, defaultAkunKas, defaultJenisIuran } = await resolveDefaultOrg(client);
+      if (!defaultAkunKas) {
+        const err = new Error('Akun kas aktif tidak ditemukan.');
+        err.status = 500;
+        throw err;
+      }
+
+      const dtParts = tanggalKeluar.split('-');
+      const tahunPeriode = dtParts[0] ? Number(dtParts[0]) : null;
+      const bulanPeriode = dtParts[1] ? Number(dtParts[1]) : null;
+      const kodeTransaksi = generateTxCode('TX-K', tanggalKeluar);
+
+      const ins = await client.query(
+        `INSERT INTO buku_kas (
+           organisasi_id, akun_kas_id, kode_transaksi, jenis_transaksi,
+           kategori, bulan_periode, tahun_periode, nominal,
+           tanggal_transaksi, keterangan, dicatat_oleh
+         )
+         VALUES ($1, $2, $3, 'PENGELUARAN', $4, $5::smallint, $6::smallint, $7, $8::date, $9, $10)
+         RETURNING id, kode_transaksi, keterangan, kategori, nominal, tanggal_transaksi`,
+        [
+          org.id,
+          defaultAkunKas.id,
+          kodeTransaksi,
+          kategori,
+          bulanPeriode,
+          tahunPeriode,
+          jumlah,
+          tanggalKeluar,
+          keperluan,
+          req.user.id
+        ]
+      );
+
+      const ringkasanKas = formatRingkasanForUser(
+        await getRingkasanKas(client, org.id),
+        org,
+        defaultJenisIuran,
+        req.user
+      );
+      const item = mapAdminKasKeluarDto({
+        ...ins.rows[0],
+        petugas: req.user.username
+      });
+
+      return { item, ringkasanKas };
+    });
+
+    return res.status(201).json(result);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.delete('/kas-keluar/:id', async (req, res, next) => {
+  try {
+    const idParam = String(req.params.id || '').trim();
+    const byUuid = isUuid(idParam);
+
+    const result = await withTransaction(async (client) => {
+      const { org, defaultJenisIuran } = await resolveDefaultOrg(client);
+      const delSql = byUuid
+        ? "DELETE FROM buku_kas WHERE organisasi_id = $1 AND jenis_transaksi = 'PENGELUARAN' AND id = $2::uuid RETURNING id"
+        : "DELETE FROM buku_kas WHERE organisasi_id = $1 AND jenis_transaksi = 'PENGELUARAN' AND kode_transaksi = $2 RETURNING id";
+      const del = await client.query(delSql, [org.id, idParam]);
+
+      if (del.rowCount === 0) {
+        const err = new Error('Transaksi pengeluaran tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+
+      const ringkasanKas = formatRingkasanForUser(
+        await getRingkasanKas(client, org.id),
+        org,
+        defaultJenisIuran,
+        req.user
+      );
+      return { deleted: true, ringkasanKas };
+    });
+
+    return res.json(result);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// =============================================================================
+// 3. MASTER TARIF IURAN (tarif_iuran)
+// =============================================================================
+
+router.get('/tarif-iuran', async (_req, res, next) => {
+  try {
+    const { org } = await resolveDefaultOrg();
+    const rows = await query(
+      `SELECT
+         ti.id,
+         ti.jenis_iuran_id,
+         ji.nama_iuran,
+         ti.nominal,
+         ti.berlaku_mulai,
+         ti.berlaku_sampai,
+         ti.keterangan,
+         ti.aktif
+       FROM tarif_iuran ti
+       INNER JOIN jenis_iuran ji ON ji.id = ti.jenis_iuran_id
+       WHERE ti.organisasi_id = $1
+       ORDER BY ti.berlaku_mulai DESC, ti.dibuat_pada DESC`,
+      [org.id]
+    );
+    return res.json({ items: rows.rows.map(mapTarifIuranDto) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/tarif-iuran', async (req, res, next) => {
+  try {
+    const nominal = Number(req.body?.nominal);
+    const berlakuMulai = String(req.body?.berlaku_mulai || '').trim();
+    const berlakuSampai = req.body?.berlaku_sampai ? String(req.body.berlaku_sampai).trim() : null;
+    const keterangan = req.body?.keterangan ? String(req.body.keterangan).trim() : null;
+
+    if (!Number.isFinite(nominal) || nominal <= 0 || !berlakuMulai) {
+      return res.status(400).json({ error: 'Nominal (> 0) dan tanggal berlaku_mulai wajib diisi.' });
+    }
+    if (berlakuSampai && berlakuSampai < berlakuMulai) {
+      return res.status(400).json({ error: 'Tanggal berlaku_sampai tidak boleh lebih awal dari berlaku_mulai.' });
+    }
+
+    const { org, defaultJenisIuran } = await resolveDefaultOrg();
+    const jenisIuranId = req.body?.jenis_iuran_id || defaultJenisIuran?.id;
+    if (!jenisIuranId) {
+      return res.status(500).json({ error: 'Jenis iuran default tidak ditemukan di database.' });
+    }
+
+    const ins = await query(
+      `INSERT INTO tarif_iuran (
+         organisasi_id, jenis_iuran_id, nominal, berlaku_mulai, berlaku_sampai, keterangan, aktif
+       )
+       VALUES ($1, $2, $3, $4::date, $5::date, $6, TRUE)
+       RETURNING id, jenis_iuran_id, nominal, berlaku_mulai, berlaku_sampai, keterangan, aktif`,
+      [org.id, jenisIuranId, nominal, berlakuMulai, berlakuSampai, keterangan]
+    );
+
+    return res.status(201).json({
+      item: mapTarifIuranDto({
+        ...ins.rows[0],
+        nama_iuran: defaultJenisIuran?.nama_iuran || 'Iuran Bulanan'
+      })
+    });
+  } catch (err) {
+    if (err.code === 'P0001') {
+      return res.status(409).json({ error: err.message });
+    }
+    return next(err);
+  }
+});
+
+router.delete('/tarif-iuran/:id', async (req, res, next) => {
+  try {
+    const idParam = String(req.params.id || '').trim();
+    if (!isUuid(idParam)) {
+      return res.status(400).json({ error: 'ID tarif iuran tidak valid.' });
+    }
+
+    const { org } = await resolveDefaultOrg();
+    const del = await query(
+      `DELETE FROM tarif_iuran WHERE id = $1::uuid AND organisasi_id = $2 RETURNING id`,
+      [idParam, org.id]
+    );
+
+    if (del.rowCount === 0) {
+      return res.status(404).json({ error: 'Data tarif iuran tidak ditemukan.' });
+    }
+    return res.json({ deleted: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// =============================================================================
+// 4. ASET
+// =============================================================================
+
+router.post('/aset', async (req, res, next) => {
+  try {
+    const namaBarang = String(req.body?.nama_barang || '').trim();
+    const kategori = String(req.body?.kategori || '').trim();
+    const jumlahTotal = Number(req.body?.jumlah_total);
+    const jumlahTersedia =
+      req.body?.jumlah_tersedia !== undefined ? Number(req.body.jumlah_tersedia) : jumlahTotal;
+    const kondisiDb = mapKondisiAsetToDb(req.body?.kondisi_fisik);
+    const keteranganLokasi = req.body?.keterangan_lokasi
+      ? String(req.body.keterangan_lokasi).trim()
+      : null;
+
+    if (!namaBarang || !kategori || !Number.isInteger(jumlahTotal) || jumlahTotal < 0) {
+      return res.status(400).json({ error: 'Nama barang, kategori, dan jumlah total (>= 0) wajib diisi.' });
+    }
+    if (!Number.isInteger(jumlahTersedia) || jumlahTersedia < 0 || jumlahTersedia > jumlahTotal) {
+      return res.status(400).json({ error: 'Jumlah tersedia harus antara 0 sampai jumlah total.' });
+    }
+
+    const created = await withTransaction(async (client) => {
+      const { org } = await resolveDefaultOrg(client);
+      const kodeAset = await generateNextKode(client, 'aset', 'AST', org.id, 3);
+      const ins = await client.query(
+        `INSERT INTO aset (
+           organisasi_id, kode_aset, nama_barang, kategori,
+           jumlah_total, jumlah_tersedia, kondisi_fisik, keterangan_lokasi
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING id, kode_aset, nama_barang, kategori, jumlah_total, jumlah_tersedia, kondisi_fisik, keterangan_lokasi`,
+        [org.id, kodeAset, namaBarang, kategori, jumlahTotal, jumlahTersedia, kondisiDb, keteranganLokasi]
+      );
+      return mapAsetDto(ins.rows[0]);
+    });
+
+    return res.status(201).json({ item: created });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.delete('/aset/:id', async (req, res, next) => {
+  try {
+    const idParam = String(req.params.id || '').trim();
+    const byUuid = isUuid(idParam);
+    const { org } = await resolveDefaultOrg();
+
+    const delSql = byUuid
+      ? 'DELETE FROM aset WHERE organisasi_id = $1 AND id = $2::uuid RETURNING id'
+      : 'DELETE FROM aset WHERE organisasi_id = $1 AND kode_aset = $2 RETURNING id';
+    const del = await query(delSql, [org.id, idParam]);
+
+    if (del.rowCount === 0) {
+      return res.status(404).json({ error: 'Data aset tidak ditemukan.' });
+    }
+    return res.json({ deleted: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// =============================================================================
+// 5. LAYANAN WARGA (SURAT & PENGADUAN)
+// =============================================================================
+
+router.patch('/layanan/surat/:id/status', async (req, res, next) => {
+  try {
+    const idParam = String(req.params.id || '').trim();
+    const byUuid = isUuid(idParam);
+    const statusDb = mapStatusTiketToDb(req.body?.status);
+    const noSurat = req.body?.no_surat !== undefined ? String(req.body.no_surat || '').trim() : undefined;
+
+    if (!statusDb) {
+      return res.status(400).json({ error: 'Status permohonan surat tidak valid.' });
+    }
+
+    const { org } = await resolveDefaultOrg();
+    const updSql = byUuid
+      ? `UPDATE pengajuan_surat
+         SET status = $1,
+             nomor_surat = COALESCE($2, nomor_surat),
+             disetujui_oleh = CASE WHEN $1 = 'SELESAI' THEN $3::uuid ELSE disetujui_oleh END
+         WHERE organisasi_id = $4 AND id = $5::uuid
+         RETURNING id, kode_tiket, tanggal_pengajuan, jenis_layanan, nama_pemohon, no_wa, nik_no_rumah, nomor_surat, status`
+      : `UPDATE pengajuan_surat
+         SET status = $1,
+             nomor_surat = COALESCE($2, nomor_surat),
+             disetujui_oleh = CASE WHEN $1 = 'SELESAI' THEN $3::uuid ELSE disetujui_oleh END
+         WHERE organisasi_id = $4 AND kode_tiket = $5
+         RETURNING id, kode_tiket, tanggal_pengajuan, jenis_layanan, nama_pemohon, no_wa, nik_no_rumah, nomor_surat, status`;
+    const upd = await query(updSql, [
+      statusDb,
+      noSurat === undefined ? null : noSurat || null,
+      req.user.id,
+      org.id,
+      idParam
+    ]);
+
+    if (upd.rowCount === 0) {
+      return res.status(404).json({ error: 'Tiket permohonan surat tidak ditemukan.' });
+    }
+    return res.json({ item: mapSuratDto(upd.rows[0]) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.patch('/layanan/pengaduan/:id/status', async (req, res, next) => {
+  try {
+    const idParam = String(req.params.id || '').trim();
+    const byUuid = isUuid(idParam);
+    const statusDb = mapStatusTiketToDb(req.body?.status);
+
+    if (!statusDb) {
+      return res.status(400).json({ error: 'Status pengaduan tidak valid.' });
+    }
+
+    const { org } = await resolveDefaultOrg();
+    const updSql = byUuid
+      ? `UPDATE laporan_warga
+         SET status = $1,
+             ditangani_oleh = $2::uuid
+         WHERE organisasi_id = $3 AND id = $4::uuid
+         RETURNING id, kode_tiket, tanggal_laporan, kategori, nama_pelapor, no_wa, lokasi_kejadian, deskripsi, status`
+      : `UPDATE laporan_warga
+         SET status = $1,
+             ditangani_oleh = $2::uuid
+         WHERE organisasi_id = $3 AND kode_tiket = $4
+         RETURNING id, kode_tiket, tanggal_laporan, kategori, nama_pelapor, no_wa, lokasi_kejadian, deskripsi, status`;
+    const upd = await query(updSql, [statusDb, req.user.id, org.id, idParam]);
+
+    if (upd.rowCount === 0) {
+      return res.status(404).json({ error: 'Tiket pengaduan tidak ditemukan.' });
+    }
+    return res.json({ item: mapPengaduanDto(upd.rows[0]) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// =============================================================================
+// 6. UMKM
+// =============================================================================
+
+router.post('/umkm', async (req, res, next) => {
+  try {
+    const namaPemilik = String(req.body?.nama_pemilik || '').trim();
+    const namaUsaha = String(req.body?.nama_usaha || '').trim();
+    const kategoriUsaha = String(req.body?.kategori_usaha || '').trim();
+    const deskripsi = req.body?.deskripsi ? String(req.body.deskripsi).trim() : null;
+    const noHp = req.body?.no_hp ? String(req.body.no_hp).trim() : null;
+    const alamatLokasi = req.body?.alamat_lokasi ? String(req.body.alamat_lokasi).trim() : null;
+    const statusDb = mapStatusUmkmToDb(req.body?.status);
+
+    if (!namaPemilik || !namaUsaha || !kategoriUsaha) {
+      return res.status(400).json({ error: 'Nama pemilik, nama usaha, dan kategori usaha wajib diisi.' });
+    }
+
+    const created = await withTransaction(async (client) => {
+      const { org } = await resolveDefaultOrg(client);
+      const kodeUmkm = await generateNextKode(client, 'umkm', 'UMKM', org.id, 3);
+      const ins = await client.query(
+        `INSERT INTO umkm (
+           organisasi_id, kode_umkm, nama_pemilik, nama_usaha,
+           kategori_usaha, deskripsi, no_hp, alamat_lokasi, status
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         RETURNING id, kode_umkm, nama_pemilik, nama_usaha, kategori_usaha, deskripsi, no_hp, alamat_lokasi, status`,
+        [org.id, kodeUmkm, namaPemilik, namaUsaha, kategoriUsaha, deskripsi, noHp, alamatLokasi, statusDb]
+      );
+      return mapUmkmDto(ins.rows[0]);
+    });
+
+    return res.status(201).json({ item: created });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.delete('/umkm/:id', async (req, res, next) => {
+  try {
+    const idParam = String(req.params.id || '').trim();
+    const byUuid = isUuid(idParam);
+    const { org } = await resolveDefaultOrg();
+
+    const delSql = byUuid
+      ? 'DELETE FROM umkm WHERE organisasi_id = $1 AND id = $2::uuid RETURNING id'
+      : 'DELETE FROM umkm WHERE organisasi_id = $1 AND kode_umkm = $2 RETURNING id';
+    const del = await query(delSql, [org.id, idParam]);
+
+    if (del.rowCount === 0) {
+      return res.status(404).json({ error: 'Data UMKM tidak ditemukan.' });
+    }
+    return res.json({ deleted: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// =============================================================================
+// 7. SETTINGS
+// =============================================================================
+
+const VISIBILITAS_KEYS = ['saldo_awal', 'pemasukan_iuran', 'kas_keluar', 'sisa_saldo_kas'];
+
+function validateVisibilitasPayload(payload, { requireAtLeastOne = false } = {}) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { error: 'Payload visibilitas_keuangan harus berupa objek JSON yang valid.' };
+  }
+
+  const patch = {};
+  let providedCount = 0;
+
+  for (const key of VISIBILITAS_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(payload, key) && payload[key] !== undefined) {
+      if (typeof payload[key] !== 'boolean') {
+        return { error: `Field '${key}' harus bernilai boolean (true/false).` };
+      }
+      patch[key] = payload[key];
+      providedCount += 1;
+    }
+  }
+
+  if (requireAtLeastOne && providedCount === 0) {
+    return {
+      error:
+        'Minimal satu field visibilitas (saldo_awal, pemasukan_iuran, kas_keluar, sisa_saldo_kas) harus disertakan.'
+    };
+  }
+
+  return { patch };
+}
+
+router.put('/settings', async (req, res, next) => {
+  try {
+    let visibilitasPatch = null;
+    if (req.body?.visibilitas_keuangan !== undefined) {
+      if (!isSuperAdminRole(req.user?.role)) {
+        return res
+          .status(403)
+          .json({ error: 'Hanya Super Admin yang dapat mengubah pengaturan visibilitas keuangan.' });
+      }
+      const { patch, error } = validateVisibilitasPayload(req.body.visibilitas_keuangan, {
+        requireAtLeastOne: false
+      });
+      if (error) {
+        return res.status(400).json({ error });
+      }
+      visibilitasPatch = patch;
+    }
+
+    const result = await withTransaction(async (client) => {
+      const { org, defaultJenisIuran } = await resolveDefaultOrg(client);
+      const current = mapSettingsDto(org, defaultJenisIuran);
+
+      const nextSettings = {
+        rt_name: String(req.body?.rt_name ?? current.rt_name).trim() || current.rt_name,
+        rt_sub: String(req.body?.rt_sub ?? current.rt_sub).trim(),
+        hero_title: String(req.body?.hero_title ?? current.hero_title).trim(),
+        hero_subtitle: String(req.body?.hero_subtitle ?? current.hero_subtitle).trim(),
+        nominal_iuran: Number(req.body?.nominal_iuran ?? current.nominal_iuran),
+        kategori_pemasukan: Array.isArray(req.body?.kategori_pemasukan)
+          ? req.body.kategori_pemasukan
+          : current.kategori_pemasukan,
+        kategori_pengeluaran: Array.isArray(req.body?.kategori_pengeluaran)
+          ? req.body.kategori_pengeluaran
+          : current.kategori_pengeluaran,
+        kategori_aset: Array.isArray(req.body?.kategori_aset)
+          ? req.body.kategori_aset
+          : current.kategori_aset,
+        kategori_surat: Array.isArray(req.body?.kategori_surat)
+          ? req.body.kategori_surat
+          : current.kategori_surat,
+        visibilitas_keuangan: visibilitasPatch
+          ? normalizeVisibilitasKeuangan(visibilitasPatch, current.visibilitas_keuangan)
+          : current.visibilitas_keuangan
+      };
+
+      if (!Number.isFinite(nextSettings.nominal_iuran) || nextSettings.nominal_iuran < 0) {
+        const err = new Error('Nominal iuran harus berupa angka >= 0.');
+        err.status = 400;
+        throw err;
+      }
+
+      await client.query(
+        `UPDATE organisasi
+         SET nama = $1,
+             pengaturan = COALESCE(pengaturan, '{}'::jsonb) || $2::jsonb
+         WHERE id = $3`,
+        [nextSettings.rt_name, JSON.stringify(nextSettings), org.id]
+      );
+
+      if (defaultJenisIuran) {
+        await client.query(
+          `UPDATE jenis_iuran SET nominal_standar = $1 WHERE id = $2`,
+          [nextSettings.nominal_iuran, defaultJenisIuran.id]
+        );
+      }
+
+      return nextSettings;
+    });
+
+    return res.json({ settings: result });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.patch('/settings/visibilitas-keuangan', requireSuperAdmin, async (req, res, next) => {
+  try {
+    const { patch, error } = validateVisibilitasPayload(req.body, { requireAtLeastOne: true });
+    if (error) {
+      return res.status(400).json({ error });
+    }
+
+    const result = await withTransaction(async (client) => {
+      const { org, defaultJenisIuran } = await resolveDefaultOrg(client);
+      const current = mapSettingsDto(org, defaultJenisIuran);
+      const nextVisibilitas = normalizeVisibilitasKeuangan(patch, current.visibilitas_keuangan);
+      const nextSettings = {
+        ...current,
+        visibilitas_keuangan: nextVisibilitas
+      };
+
+      await client.query(
+        `UPDATE organisasi
+         SET pengaturan = COALESCE(pengaturan, '{}'::jsonb) || $1::jsonb
+         WHERE id = $2`,
+        [JSON.stringify({ visibilitas_keuangan: nextVisibilitas }), org.id]
+      );
+
+      return nextSettings;
+    });
+
+    return res.json({ settings: result });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+export default router;
