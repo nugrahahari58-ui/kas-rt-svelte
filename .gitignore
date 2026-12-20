@@ -19,6 +19,7 @@ yarn-error.log*
 pnpm-debug.log*
 
 # Editor & OS files
+.vs/
 .vscode/*
 !.vscode/extensions.json
 .idea/
@@ -29,3 +30,7 @@ Thumbs.db
 # AI & local planning artifacts
 .gemini/plans/
 graphify-out/
+
+# Local citizen data (privacy - keep local only)
+database/06_import_warga_excel.sql
+database/07_kategori_iuran_dan_rekap_55_warga.sql
