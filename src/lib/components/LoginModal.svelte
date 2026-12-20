@@ -1,25 +1,31 @@
 <script>
-  import { appState, showToast } from '../store.svelte.js';
+  import { login, setAuthToken } from '../api.js';
+  import { appState, refreshAdminData, showToast } from '../store.svelte.js';
 
-  let username = $state('admin');
-  let password = $state('bismillah');
+  let username = $state('');
+  let password = $state('');
   let showPass = $state(false);
   let errorMsg = $state('');
+  let submitting = $state(false);
 
-  function handleLogin(e) {
+  async function handleLogin(e) {
     e.preventDefault();
-    if ((username === 'admin' || username === 'staff') && password === 'bismillah') {
-      appState.user = {
-        username,
-        fullname: username === 'admin' ? 'Super Admin' : 'Staff RT',
-        role: username === 'admin' ? 'Admin' : 'Staff'
-      };
+    if (submitting) return;
+    errorMsg = '';
+    submitting = true;
+    try {
+      const res = await login(username.trim(), password);
+      setAuthToken(res.token);
+      appState.user = res.user;
+      await refreshAdminData();
       appState.isLoggedIn = true;
       appState.showLoginModal = false;
-      errorMsg = '';
-      showToast(`Selamat datang kembali, ${appState.user.fullname}!`, 'success');
-    } else {
-      errorMsg = 'Username atau password salah! (Demo: admin / bismillah)';
+      password = '';
+      showToast(`Selamat datang kembali, ${res.user.fullname}!`, 'success');
+    } catch (err) {
+      errorMsg = err?.message || 'Username atau password salah.';
+    } finally {
+      submitting = false;
     }
   }
 </script>
@@ -74,7 +80,7 @@
             </div>
           </div>
 
-          <div class="mb-3">
+          <div class="mb-1">
             <label class="form-label small fw-semibold text-ink" for="loginPass">Password</label>
             <div class="input-icon-wrap position-relative">
               <i class="fa-solid fa-lock"></i>
@@ -83,6 +89,7 @@
                 type={showPass ? 'text' : 'password'}
                 class="form-control py-2 pe-5"
                 bind:value={password}
+                disabled={submitting}
                 required
               />
               <button
@@ -95,19 +102,23 @@
               </button>
             </div>
           </div>
-
-          <div class="ap-well p-2 px-3 small text-ink-secondary d-flex align-items-center gap-2">
-            <i class="fa-solid fa-circle-info text-accent"></i>
-            <span>Demo: user <b>admin</b> / <b>staff</b>, password <b>bismillah</b></span>
-          </div>
         </div>
 
         <div class="ap-modal-footer">
-          <button type="button" class="btn btn-surface px-3" onclick={() => (appState.showLoginModal = false)}>
+          <button
+            type="button"
+            class="btn btn-surface px-3"
+            disabled={submitting}
+            onclick={() => (appState.showLoginModal = false)}
+          >
             Batal
           </button>
-          <button type="submit" class="btn btn-primary px-4">
-            <i class="fa-solid fa-right-to-bracket me-1"></i> Masuk Panel
+          <button type="submit" class="btn btn-primary px-4" disabled={submitting}>
+            {#if submitting}
+              <i class="fa-solid fa-spinner fa-spin me-1"></i> Memproses...
+            {:else}
+              <i class="fa-solid fa-right-to-bracket me-1"></i> Masuk Panel
+            {/if}
           </button>
         </div>
       </form>

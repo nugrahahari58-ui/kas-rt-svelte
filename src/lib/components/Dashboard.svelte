@@ -1,20 +1,87 @@
 <script>
-  import { appState, formatRupiah, MONTHS } from '../store.svelte.js';
+  import { updateVisibilitasKeuangan } from '../api.js';
+  import {
+    appState,
+    formatPrivateRupiah,
+    isSuperAdmin,
+    isWajibIuran,
+    MONTHS,
+    normalizeVisibilitasKeuangan,
+    showToast
+  } from '../store.svelte.js';
 
-  let totalPemasukan = $derived(appState.iuran.reduce((acc, i) => acc + Number(i.jumlah || 0), 0));
-  let totalPengeluaran = $derived(appState.kasKeluar.reduce((acc, k) => acc + Number(k.jumlah || 0), 0));
-  let sisaSaldo = $derived(totalPemasukan - totalPengeluaran);
+  let savingVis = $state(false);
+  let vis = $derived(normalizeVisibilitasKeuangan(appState.settings.visibilitas_keuangan));
+  let canManagePrivacy = $derived(isSuperAdmin());
+  let anyVisible = $derived(vis.saldo_awal || vis.pemasukan_iuran || vis.kas_keluar || vis.sisa_saldo_kas);
+
+  let saldoAwalRaw = $derived(appState.ringkasanKas?.saldo_awal);
+  let totalPemasukanRaw = $derived(appState.ringkasanKas?.total_pemasukan);
+  let totalPengeluaranRaw = $derived(appState.ringkasanKas?.total_pengeluaran);
+  let sisaSaldoRaw = $derived(appState.ringkasanKas?.saldo_berjalan);
+
+  let saldoAwal = $derived(saldoAwalRaw === null || saldoAwalRaw === undefined ? 0 : Number(saldoAwalRaw));
+  let totalPemasukan = $derived(
+    totalPemasukanRaw === null || totalPemasukanRaw === undefined ? 0 : Number(totalPemasukanRaw)
+  );
+  let totalPengeluaran = $derived(
+    totalPengeluaranRaw === null || totalPengeluaranRaw === undefined ? 0 : Number(totalPengeluaranRaw)
+  );
+  let sisaSaldo = $derived(sisaSaldoRaw === null || sisaSaldoRaw === undefined ? 0 : Number(sisaSaldoRaw));
   let wargaAktif = $derived(appState.warga.filter((w) => (w.status_warga || 'Aktif') === 'Aktif'));
   let totalWarga = $derived(wargaAktif.length);
-  let totalKK = $derived(wargaAktif.filter((w) => w.posisi_keluarga === 'Kepala Keluarga').length);
+  let kkAktif = $derived(wargaAktif.filter((w) => w.posisi_keluarga === 'Kepala Keluarga'));
+  let totalKK = $derived(kkAktif.length);
+  let kkWajibIuran = $derived(kkAktif.filter((w) => isWajibIuran(w)));
+  let totalWajibIuran = $derived(kkWajibIuran.length);
+  let totalBebasIuran = $derived(Math.max(0, totalKK - totalWajibIuran));
   let aduanPending = $derived(appState.pengaduanSaran.filter((a) => a.status !== 'Selesai'));
   let suratPending = $derived(appState.permohonanSurat.filter((s) => s.status !== 'Selesai'));
+
+  async function toggleVisibilitas(patch, message) {
+    if (savingVis || !canManagePrivacy) return;
+    savingVis = true;
+    try {
+      const res = await updateVisibilitasKeuangan(patch);
+      if (res?.settings) {
+        appState.settings = {
+          ...res.settings,
+          visibilitas_keuangan: normalizeVisibilitasKeuangan(res.settings.visibilitas_keuangan)
+        };
+      } else {
+        appState.settings.visibilitas_keuangan = normalizeVisibilitasKeuangan({
+          ...vis,
+          ...patch
+        });
+      }
+      showToast(message, 'success');
+    } catch (err) {
+      showToast(err?.message || 'Gagal mengubah visibilitas keuangan.', 'danger');
+    } finally {
+      savingVis = false;
+    }
+  }
+
+  function toggleAllSaldo() {
+    const next = !anyVisible;
+    toggleVisibilitas(
+      {
+        saldo_awal: next,
+        pemasukan_iuran: next,
+        kas_keluar: next,
+        sisa_saldo_kas: next
+      },
+      next ? 'Semua nominal keuangan ditampilkan.' : 'Semua nominal keuangan disembunyikan.'
+    );
+  }
 
   let ratioKeluar = $derived(
     totalPemasukan > 0 ? Math.min(100, Math.round((totalPengeluaran / totalPemasukan) * 100)) : 0
   );
   let surplusPct = $derived(
-    totalPemasukan > 0 ? Math.round((sisaSaldo / totalPemasukan) * 100) : 0
+    saldoAwal + totalPemasukan > 0
+      ? Math.round((sisaSaldo / (saldoAwal + totalPemasukan)) * 100)
+      : 0
   );
 
   // Monthly cashflow aggregation (Jan..Jun or 6 months with data)
@@ -83,31 +150,35 @@
 
   // Target Iuran Bulanan (latest month that has iuran, fallback Januari)
   let targetIuranStats = $derived.by(() => {
-    const targetBulan = appState.iuran[0]?.bulan || 'Januari';
+    const targetBulan = appState.iuran[0]?.bulan || appState.ceklistTanpaKas[0]?.bulan || 'Januari';
     const nominal = Number(appState.settings.nominal_iuran || 50000);
-    const paidIds = new Set(
-      appState.iuran
-        .filter((i) => i.bulan === targetBulan && i.id_warga && i.id_warga !== 'EXTERNAL')
-        .map((i) => i.id_warga)
-    );
+    const wajibIdSet = new Set(kkWajibIuran.map((w) => w.id_warga));
+    const paidIds = new Set([
+      ...appState.iuran
+        .filter((i) => i.bulan === targetBulan && i.id_warga && i.id_warga !== 'EXTERNAL' && wajibIdSet.has(i.id_warga))
+        .map((i) => i.id_warga),
+      ...appState.ceklistTanpaKas
+        .filter((c) => c.bulan === targetBulan && c.id_warga && c.id_warga !== 'EXTERNAL' && wajibIdSet.has(c.id_warga))
+        .map((c) => c.id_warga)
+    ]);
     const paidCount = paidIds.size;
-    const targetCount = Math.max(totalKK, 1);
-    const pct = Math.min(100, Math.round((paidCount / targetCount) * 100));
+    const targetCount = Math.max(totalWajibIuran, 1);
+    const pct = totalWajibIuran > 0 ? Math.min(100, Math.round((paidCount / targetCount) * 100)) : 0;
     return {
       bulan: targetBulan,
       paidCount,
-      targetCount: totalKK,
+      targetCount: totalWajibIuran,
       pct,
       terkumpul: paidCount * nominal,
-      targetDana: totalKK * nominal
+      targetDana: totalWajibIuran * nominal
     };
   });
 
   // Mini sparkline bars for KPI cards
+  const sparkSaldoAwal = [50, 58, 62, 66, 70, 78, 84];
   const sparkMasuk = [35, 55, 42, 70, 62, 88, 76];
   const sparkKeluar = [48, 30, 52, 28, 40, 24, 34];
   const sparkSaldo = [40, 48, 56, 65, 72, 82, 94];
-  const sparkWarga = [50, 54, 60, 60, 72, 80, 86];
 </script>
 
 <!-- Gradient Welcome Hero Banner (Able Pro Signature) -->
@@ -127,13 +198,26 @@
         <i class="fa-solid fa-wand-magic-sparkles"></i>
         <span>Ringkasan Kas {appState.settings.rt_name}</span>
       </div>
-      <h3 class="fw-bold font-display mb-1">Selamat Datang, {appState.user.fullname}</h3>
+      <h3 class="fw-bold font-display mb-1">Selamat Datang, {appState.user?.fullname || 'Pengurus'}</h3>
       <p class="mb-0 opacity-75 small" style="max-width: 540px;">
-        Saldo kas saat ini sebesar <strong class="text-white tabular-nums">{formatRupiah(sisaSaldo)}</strong> dari
-        <strong class="text-white tabular-nums">{totalWarga} warga aktif</strong> ({totalKK} KK). Pantau pemasukan, pengeluaran, dan layanan warga secara real-time.
+        Saldo kas saat ini sebesar <strong class="text-white tabular-nums">{formatPrivateRupiah(sisaSaldoRaw, vis.sisa_saldo_kas)}</strong> dari
+        <strong class="text-white tabular-nums">{totalWarga} warga aktif</strong> ({totalKK} KK{#if totalBebasIuran > 0}, {totalWajibIuran} wajib iuran{/if}). Pantau pemasukan, pengeluaran, dan layanan warga secara real-time.
       </p>
     </div>
     <div class="col-12 col-lg-5 d-flex flex-wrap justify-content-lg-end gap-2">
+      {#if canManagePrivacy}
+        <button
+          type="button"
+          class="btn fw-semibold px-3 py-2 rounded-3 text-white"
+          style="background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.28);"
+          disabled={savingVis}
+          aria-label={anyVisible ? 'Sembunyikan semua nominal saldo' : 'Tampilkan semua nominal saldo'}
+          onclick={toggleAllSaldo}
+        >
+          <i class="fa-solid {anyVisible ? 'fa-eye-slash' : 'fa-eye'} me-1"></i>
+          {anyVisible ? 'Sembunyikan Saldo' : 'Tampilkan Saldo'}
+        </button>
+      {/if}
       <button
         type="button"
         class="btn bg-white text-dark fw-semibold px-3 py-2 rounded-3 shadow-sm"
@@ -153,9 +237,65 @@
   </div>
 </div>
 
-<!-- 4 Able Pro Signature KPI Cards with Inner Well & SVG Sparklines -->
+<!-- 4 Able Pro Signature Financial KPI Cards with Inner Well & SVG Sparklines -->
 <div class="row g-3 mb-4">
-  <!-- KPI 1: Pemasukan -->
+  <!-- KPI 1: Saldo Awal Terima -->
+  <div class="col-12 col-sm-6 col-xl-3">
+    <div class="ap-kpi-card">
+      <div class="d-flex align-items-center justify-content-between gap-2">
+        <div class="d-flex align-items-center gap-2">
+          <div class="ap-kpi-icon amber">
+            <i class="fa-solid fa-hand-holding-dollar"></i>
+          </div>
+          <span class="fw-semibold small text-ink-secondary">Saldo Awal Terima</span>
+        </div>
+        <div class="d-flex align-items-center gap-1">
+          <span class="ap-badge ap-badge-warning">Serah Terima</span>
+          {#if canManagePrivacy}
+            <button
+              type="button"
+              class="btn-icon-sm"
+              aria-label={vis.saldo_awal ? 'Sembunyikan Saldo Awal Terima' : 'Tampilkan Saldo Awal Terima'}
+              title={vis.saldo_awal ? 'Sembunyikan Saldo Awal Terima' : 'Tampilkan Saldo Awal Terima'}
+              disabled={savingVis}
+              onclick={() =>
+                toggleVisibilitas(
+                  { saldo_awal: !vis.saldo_awal },
+                  !vis.saldo_awal ? 'Saldo Awal Terima ditampilkan.' : 'Saldo Awal Terima disembunyikan.'
+                )}
+            >
+              <i class="fa-solid {vis.saldo_awal ? 'fa-eye-slash' : 'fa-eye'} small"></i>
+            </button>
+          {/if}
+        </div>
+      </div>
+      <div class="ap-kpi-well">
+        <svg width="62" height="34" viewBox="0 0 62 34" aria-hidden="true">
+          {#each sparkSaldoAwal as val, idx}
+            <rect
+              x={idx * 9}
+              y={34 - Math.round((val / 100) * 32)}
+              width="6"
+              height={Math.round((val / 100) * 32)}
+              rx="2.5"
+              fill="var(--amber)"
+              opacity={idx === sparkSaldoAwal.length - 1 ? 1 : 0.45}
+            />
+          {/each}
+        </svg>
+        <div class="text-end min-w-0">
+          <div class="fw-bold font-display text-ink tabular-nums" style="font-size: 1.05rem;">
+            {formatPrivateRupiah(saldoAwalRaw, vis.saldo_awal)}
+          </div>
+          <small class="text-ink-muted fw-medium" style="font-size: 0.72rem;">
+            Dana estafet pengurus
+          </small>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- KPI 2: Pemasukan Iuran -->
   <div class="col-12 col-sm-6 col-xl-3">
     <div class="ap-kpi-card">
       <div class="d-flex align-items-center justify-content-between gap-2">
@@ -165,7 +305,25 @@
           </div>
           <span class="fw-semibold small text-ink-secondary">Pemasukan Iuran</span>
         </div>
-        <span class="ap-badge ap-badge-success tabular-nums">+{appState.iuran.length} Tx</span>
+        <div class="d-flex align-items-center gap-1">
+          <span class="ap-badge ap-badge-success tabular-nums">+{appState.iuran.length} Tx</span>
+          {#if canManagePrivacy}
+            <button
+              type="button"
+              class="btn-icon-sm"
+              aria-label={vis.pemasukan_iuran ? 'Sembunyikan Pemasukan Iuran' : 'Tampilkan Pemasukan Iuran'}
+              title={vis.pemasukan_iuran ? 'Sembunyikan Pemasukan Iuran' : 'Tampilkan Pemasukan Iuran'}
+              disabled={savingVis}
+              onclick={() =>
+                toggleVisibilitas(
+                  { pemasukan_iuran: !vis.pemasukan_iuran },
+                  !vis.pemasukan_iuran ? 'Pemasukan Iuran ditampilkan.' : 'Pemasukan Iuran disembunyikan.'
+                )}
+            >
+              <i class="fa-solid {vis.pemasukan_iuran ? 'fa-eye-slash' : 'fa-eye'} small"></i>
+            </button>
+          {/if}
+        </div>
       </div>
       <div class="ap-kpi-well">
         <svg width="62" height="34" viewBox="0 0 62 34" aria-hidden="true">
@@ -183,17 +341,17 @@
         </svg>
         <div class="text-end min-w-0">
           <div class="fw-bold font-display text-ink tabular-nums" style="font-size: 1.05rem;">
-            {formatRupiah(totalPemasukan)}
+            {formatPrivateRupiah(totalPemasukanRaw, vis.pemasukan_iuran)}
           </div>
           <small class="text-success fw-semibold" style="font-size: 0.72rem;">
-            <i class="fa-solid fa-arrow-trend-up me-1"></i>Terkumpul
+            <i class="fa-solid fa-arrow-trend-up me-1"></i>Iuran &amp; tunggakan masuk
           </small>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- KPI 2: Kas Keluar -->
+  <!-- KPI 3: Kas Keluar -->
   <div class="col-12 col-sm-6 col-xl-3">
     <div class="ap-kpi-card">
       <div class="d-flex align-items-center justify-content-between gap-2">
@@ -203,7 +361,25 @@
           </div>
           <span class="fw-semibold small text-ink-secondary">Kas Keluar</span>
         </div>
-        <span class="ap-badge ap-badge-danger tabular-nums">{ratioKeluar}%</span>
+        <div class="d-flex align-items-center gap-1">
+          <span class="ap-badge ap-badge-danger tabular-nums">{vis.kas_keluar && vis.pemasukan_iuran ? `${ratioKeluar}%` : '••%'}</span>
+          {#if canManagePrivacy}
+            <button
+              type="button"
+              class="btn-icon-sm"
+              aria-label={vis.kas_keluar ? 'Sembunyikan Kas Keluar' : 'Tampilkan Kas Keluar'}
+              title={vis.kas_keluar ? 'Sembunyikan Kas Keluar' : 'Tampilkan Kas Keluar'}
+              disabled={savingVis}
+              onclick={() =>
+                toggleVisibilitas(
+                  { kas_keluar: !vis.kas_keluar },
+                  !vis.kas_keluar ? 'Kas Keluar ditampilkan.' : 'Kas Keluar disembunyikan.'
+                )}
+            >
+              <i class="fa-solid {vis.kas_keluar ? 'fa-eye-slash' : 'fa-eye'} small"></i>
+            </button>
+          {/if}
+        </div>
       </div>
       <div class="ap-kpi-well">
         <svg width="62" height="34" viewBox="0 0 62 34" aria-hidden="true">
@@ -221,7 +397,7 @@
         </svg>
         <div class="text-end min-w-0">
           <div class="fw-bold font-display text-ink tabular-nums" style="font-size: 1.05rem;">
-            {formatRupiah(totalPengeluaran)}
+            {formatPrivateRupiah(totalPengeluaranRaw, vis.kas_keluar)}
           </div>
           <small class="text-danger fw-semibold" style="font-size: 0.72rem;">
             {appState.kasKeluar.length} Pengeluaran
@@ -231,7 +407,7 @@
     </div>
   </div>
 
-  <!-- KPI 3: Sisa Saldo -->
+  <!-- KPI 4: Total Saldo Kas -->
   <div class="col-12 col-sm-6 col-xl-3">
     <div class="ap-kpi-card">
       <div class="d-flex align-items-center justify-content-between gap-2">
@@ -239,9 +415,29 @@
           <div class="ap-kpi-icon accent">
             <i class="fa-solid fa-scale-balanced"></i>
           </div>
-          <span class="fw-semibold small text-ink-secondary">Sisa Saldo Kas</span>
+          <span class="fw-semibold small text-ink-secondary">Total Saldo Kas</span>
         </div>
-        <span class="ap-badge ap-badge-accent tabular-nums">{surplusPct}%</span>
+        <div class="d-flex align-items-center gap-1">
+          <span class="ap-badge ap-badge-accent tabular-nums">
+            {vis.sisa_saldo_kas && vis.saldo_awal && vis.pemasukan_iuran ? `${surplusPct}%` : '••%'}
+          </span>
+          {#if canManagePrivacy}
+            <button
+              type="button"
+              class="btn-icon-sm"
+              aria-label={vis.sisa_saldo_kas ? 'Sembunyikan Total Saldo Kas' : 'Tampilkan Total Saldo Kas'}
+              title={vis.sisa_saldo_kas ? 'Sembunyikan Total Saldo Kas' : 'Tampilkan Total Saldo Kas'}
+              disabled={savingVis}
+              onclick={() =>
+                toggleVisibilitas(
+                  { sisa_saldo_kas: !vis.sisa_saldo_kas },
+                  !vis.sisa_saldo_kas ? 'Total Saldo Kas ditampilkan.' : 'Total Saldo Kas disembunyikan.'
+                )}
+            >
+              <i class="fa-solid {vis.sisa_saldo_kas ? 'fa-eye-slash' : 'fa-eye'} small"></i>
+            </button>
+          {/if}
+        </div>
       </div>
       <div class="ap-kpi-well">
         <svg width="62" height="34" viewBox="0 0 62 34" aria-hidden="true">
@@ -259,48 +455,10 @@
         </svg>
         <div class="text-end min-w-0">
           <div class="fw-bold font-display text-accent tabular-nums" style="font-size: 1.05rem;">
-            {formatRupiah(sisaSaldo)}
+            {formatPrivateRupiah(sisaSaldoRaw, vis.sisa_saldo_kas)}
           </div>
           <small class="text-ink-muted fw-medium" style="font-size: 0.72rem;">
-            {sisaSaldo >= 0 ? 'Surplus Kas' : 'Defisit Kas'}
-          </small>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- KPI 4: Warga Aktif -->
-  <div class="col-12 col-sm-6 col-xl-3">
-    <div class="ap-kpi-card">
-      <div class="d-flex align-items-center justify-content-between gap-2">
-        <div class="d-flex align-items-center gap-2">
-          <div class="ap-kpi-icon amber">
-            <i class="fa-solid fa-users"></i>
-          </div>
-          <span class="fw-semibold small text-ink-secondary">Warga Aktif</span>
-        </div>
-        <span class="ap-badge ap-badge-warning tabular-nums">{totalKK} KK</span>
-      </div>
-      <div class="ap-kpi-well">
-        <svg width="62" height="34" viewBox="0 0 62 34" aria-hidden="true">
-          {#each sparkWarga as val, idx}
-            <rect
-              x={idx * 9}
-              y={34 - Math.round((val / 100) * 32)}
-              width="6"
-              height={Math.round((val / 100) * 32)}
-              rx="2.5"
-              fill="var(--amber)"
-              opacity={idx === sparkWarga.length - 1 ? 1 : 0.45}
-            />
-          {/each}
-        </svg>
-        <div class="text-end min-w-0">
-          <div class="fw-bold font-display text-ink tabular-nums" style="font-size: 1.05rem;">
-            {totalWarga} Jiwa
-          </div>
-          <small class="text-ink-muted fw-medium" style="font-size: 0.72rem;">
-            Terdaftar Aktif
+            Saldo Awal + Masuk - Keluar
           </small>
         </div>
       </div>
@@ -358,10 +516,10 @@
             <!-- Data Points & Month Labels -->
             {#each monthlySeries.data as m, idx}
               <circle cx={masukPts[idx].x} cy={masukPts[idx].y} r="4" fill="var(--bg-surface)" stroke="var(--accent)" stroke-width="2.2">
-                <title>{m.full} Pemasukan: {formatRupiah(m.masuk)}</title>
+                <title>{m.full} Pemasukan: {formatPrivateRupiah(m.masuk, vis.pemasukan_iuran)}</title>
               </circle>
               <circle cx={keluarPts[idx].x} cy={keluarPts[idx].y} r="3.5" fill="var(--bg-surface)" stroke="var(--rose)" stroke-width="2">
-                <title>{m.full} Pengeluaran: {formatRupiah(m.keluar)}</title>
+                <title>{m.full} Pengeluaran: {formatPrivateRupiah(m.keluar, vis.kas_keluar)}</title>
               </circle>
               <text
                 x={masukPts[idx].x}
@@ -386,14 +544,16 @@
       <div class="ap-card-header">
         <div>
           <h6 class="fw-bold font-display mb-0 text-ink">Target Iuran Bulanan</h6>
-          <small class="text-ink-muted">Periode {targetIuranStats.bulan}</small>
+          <small class="text-ink-muted">
+            Periode {targetIuranStats.bulan}{#if totalBebasIuran > 0} • {totalWajibIuran} Wajib, {totalBebasIuran} Bebas/Kosong{/if}
+          </small>
         </div>
         <span class="ap-badge ap-badge-accent tabular-nums">{targetIuranStats.pct}%</span>
       </div>
       <div class="ap-card-body d-flex flex-column justify-content-between flex-grow-1 gap-3">
         <div>
           <div class="d-flex justify-content-between align-items-baseline mb-2">
-            <span class="small text-ink-secondary">KK Sudah Bayar</span>
+            <span class="small text-ink-secondary">KK Wajib Iuran Bayar</span>
             <span class="fw-bold text-ink tabular-nums">
               {targetIuranStats.paidCount} / {targetIuranStats.targetCount} KK
             </span>
@@ -409,8 +569,8 @@
             ></div>
           </div>
           <div class="d-flex justify-content-between mt-2 small text-ink-muted tabular-nums">
-            <span>Terkumpul: <b class="text-ink">{formatRupiah(targetIuranStats.terkumpul)}</b></span>
-            <span>Target: {formatRupiah(targetIuranStats.targetDana)}</span>
+            <span>Terkumpul: <b class="text-ink">{formatPrivateRupiah(targetIuranStats.terkumpul, vis.pemasukan_iuran)}</b></span>
+            <span>Target: {formatPrivateRupiah(targetIuranStats.targetDana, vis.pemasukan_iuran)}</span>
           </div>
         </div>
 
@@ -446,9 +606,12 @@
 <div class="row g-4">
   <div class="col-12 col-xl-7">
     <div class="ap-card h-100 overflow-hidden">
-      <div class="ap-card-header">
+      <div class="ap-card-header flex-wrap gap-2">
         <div>
-          <h6 class="fw-bold font-display mb-0 text-ink">Profil Warga Terkini</h6>
+          <div class="d-flex align-items-center gap-2 flex-wrap">
+            <h6 class="fw-bold font-display mb-0 text-ink">Profil Warga Terkini</h6>
+            <span class="ap-badge ap-badge-warning tabular-nums">{totalWarga} Jiwa • {totalKK} KK</span>
+          </div>
           <small class="text-ink-muted">Menampilkan 5 warga terbaru</small>
         </div>
         <button type="button" class="btn btn-soft-accent btn-sm px-3" onclick={() => (appState.activePage = 'warga')}>

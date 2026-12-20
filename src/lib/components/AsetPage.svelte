@@ -1,7 +1,9 @@
 <script>
-  import { appState, saveState, showToast, requestConfirm } from '../store.svelte.js';
+  import { createAset, deleteAset } from '../api.js';
+  import { appState, showToast, requestConfirm } from '../store.svelte.js';
 
   let showModal = $state(false);
+  let saving = $state(false);
   let form = $state({
     id_aset: '',
     nama_barang: '',
@@ -25,29 +27,45 @@
     showModal = true;
   }
 
-  function saveAset(e) {
+  async function saveAset(e) {
     e.preventDefault();
-    appState.aset.unshift({
-      ...form,
-      id_aset: 'AST-' + String(appState.aset.length + 1).padStart(3, '0'),
-      jumlah_total: Number(form.jumlah_total || 1),
-      jumlah_tersedia: Number(form.jumlah_total || 1)
-    });
-    saveState();
-    showModal = false;
-    showToast(`Aset "${form.nama_barang}" berhasil ditambahkan.`, 'success');
+    if (saving) return;
+    saving = true;
+    try {
+      const payload = {
+        nama_barang: form.nama_barang,
+        kategori: form.kategori,
+        jumlah_total: Number(form.jumlah_total || 1),
+        jumlah_tersedia: Number(form.jumlah_total || 1),
+        kondisi_fisik: form.kondisi_fisik,
+        keterangan_lokasi: form.keterangan_lokasi
+      };
+      const res = await createAset(payload);
+      if (res.item) appState.aset.unshift(res.item);
+      showModal = false;
+      showToast(`Aset "${res.item?.nama_barang || form.nama_barang}" berhasil ditambahkan.`, 'success');
+    } catch (err) {
+      showToast(err?.message || 'Gagal menambahkan aset.', 'danger');
+    } finally {
+      saving = false;
+    }
   }
 
   function hapusAset(a) {
+    const targetId = a.id || a.id_aset;
     requestConfirm({
       title: 'Hapus Aset Inventaris?',
       message: `Barang "${a.nama_barang}" (${a.jumlah_total} unit) akan dihapus dari daftar inventaris RT.`,
       confirmText: 'Ya, Hapus',
       variant: 'danger',
-      onConfirm: () => {
-        appState.aset = appState.aset.filter((item) => item.id_aset !== a.id_aset);
-        saveState();
-        showToast(`Aset "${a.nama_barang}" telah dihapus.`, 'warning');
+      onConfirm: async () => {
+        try {
+          await deleteAset(targetId);
+          appState.aset = appState.aset.filter((item) => (item.id || item.id_aset) !== targetId);
+          showToast(`Aset "${a.nama_barang}" telah dihapus.`, 'warning');
+        } catch (err) {
+          showToast(err?.message || 'Gagal menghapus aset.', 'danger');
+        }
       }
     });
   }
@@ -170,8 +188,14 @@
           </div>
         </div>
         <div class="ap-modal-footer">
-          <button type="button" class="btn btn-surface" onclick={() => (showModal = false)}>Batal</button>
-          <button type="submit" class="btn btn-primary px-4">Simpan Aset</button>
+          <button type="button" class="btn btn-surface" disabled={saving} onclick={() => (showModal = false)}>Batal</button>
+          <button type="submit" class="btn btn-primary px-4" disabled={saving}>
+            {#if saving}
+              <i class="fa-solid fa-spinner fa-spin me-1"></i> Menyimpan...
+            {:else}
+              Simpan Aset
+            {/if}
+          </button>
         </div>
       </form>
     </div>

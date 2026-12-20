@@ -1,14 +1,24 @@
 <script>
-  import { appState, uiState, toggleTheme, saveState, formatRupiah, showToast } from '../store.svelte.js';
+  import { submitPublicPengaduan, submitPublicSurat } from '../api.js';
+  import {
+    appState,
+    uiState,
+    toggleTheme,
+    formatPrivateRupiah,
+    normalizeVisibilitasKeuangan,
+    showToast
+  } from '../store.svelte.js';
 
   let searchUmkm = $state('');
   let activePublicModal = $state(null); // 'surat' | 'aduan' | null
+  let submittingSurat = $state(false);
+  let submittingAduan = $state(false);
 
   let suratForm = $state({
     nama_pemohon: '',
     nik_no_rumah: '',
     no_wa: '',
-    jenis_layanan: 'Pembuatan KTP'
+    jenis_layanan: ''
   });
 
   let aduanForm = $state({
@@ -19,14 +29,23 @@
     detail_pengaduan: ''
   });
 
-  let wargaAktif = $derived(appState.warga.filter((w) => (w.status_warga || 'Aktif') === 'Aktif'));
-  let totalLaki = $derived(wargaAktif.filter((w) => w.jenis_kelamin === 'Laki-laki').length);
-  let totalPerempuan = $derived(wargaAktif.filter((w) => w.jenis_kelamin === 'Perempuan').length);
-  let totalKK = $derived(wargaAktif.filter((w) => w.posisi_keluarga === 'Kepala Keluarga').length);
+  let totalWargaAktif = $derived(Number(appState.statsWarga?.total_aktif || 0));
+  let totalLaki = $derived(Number(appState.statsWarga?.laki_laki || 0));
+  let totalPerempuan = $derived(Number(appState.statsWarga?.perempuan || 0));
+  let totalKK = $derived(Number(appState.statsWarga?.kepala_keluarga || 0));
 
-  let totalPemasukan = $derived(appState.iuran.reduce((sum, i) => sum + Number(i.jumlah || 0), 0));
-  let totalPengeluaran = $derived(appState.kasKeluar.reduce((sum, k) => sum + Number(k.jumlah || 0), 0));
-  let totalSaldo = $derived(totalPemasukan - totalPengeluaran);
+  let vis = $derived(normalizeVisibilitasKeuangan(appState.settings.visibilitas_keuangan));
+
+  let totalPemasukanRaw = $derived(appState.ringkasanKas?.total_pemasukan);
+  let totalPengeluaranRaw = $derived(appState.ringkasanKas?.total_pengeluaran);
+  let totalSaldoRaw = $derived(appState.ringkasanKas?.saldo_berjalan);
+
+  let totalPemasukan = $derived(
+    totalPemasukanRaw === null || totalPemasukanRaw === undefined ? 0 : Number(totalPemasukanRaw)
+  );
+  let totalPengeluaran = $derived(
+    totalPengeluaranRaw === null || totalPengeluaranRaw === undefined ? 0 : Number(totalPengeluaranRaw)
+  );
 
   let rasioMasuk = $derived.by(() => {
     const sum = totalPemasukan + totalPengeluaran;
@@ -37,8 +56,8 @@
     appState.umkm.filter(
       (u) =>
         u.status === 'Aktif' &&
-        (u.nama_usaha.toLowerCase().includes(searchUmkm.toLowerCase()) ||
-          u.nama_pemilik.toLowerCase().includes(searchUmkm.toLowerCase()) ||
+        (String(u.nama_usaha || '').toLowerCase().includes(searchUmkm.toLowerCase()) ||
+          String(u.nama_pemilik || '').toLowerCase().includes(searchUmkm.toLowerCase()) ||
           String(u.kategori_usaha || '').toLowerCase().includes(searchUmkm.toLowerCase()))
     )
   );
@@ -47,33 +66,60 @@
     appState.settings.hero_title?.trim() || 'Bersama Warga, Membangun Lingkungan yang Nyaman dan Harmonis'
   );
 
-  function submitSurat(e) {
-    e.preventDefault();
-    appState.permohonanSurat.unshift({
-      id_tiket: 'SRT-' + String(appState.permohonanSurat.length + 1).padStart(3, '0'),
-      tanggal: new Date().toISOString().slice(0, 10),
-      ...suratForm,
-      no_surat: '',
-      status: 'Pending'
-    });
-    saveState();
-    suratForm = { nama_pemohon: '', nik_no_rumah: '', no_wa: '', jenis_layanan: appState.settings.kategori_surat[0] || 'Pembuatan KTP' };
-    activePublicModal = null;
-    showToast('Permohonan surat berhasil dikirim ke pengurus RT!', 'success');
+  function openPublicModal(type) {
+    if (type === 'surat') {
+      suratForm.jenis_layanan = suratForm.jenis_layanan || appState.settings.kategori_surat[0] || 'Pembuatan KTP';
+    }
+    activePublicModal = type;
   }
 
-  function submitAduan(e) {
+  async function submitSurat(e) {
     e.preventDefault();
-    appState.pengaduanSaran.unshift({
-      id_tiket: 'ADN-' + String(appState.pengaduanSaran.length + 1).padStart(3, '0'),
-      tanggal: new Date().toISOString().slice(0, 10),
-      ...aduanForm,
-      status: 'Pending'
-    });
-    saveState();
-    aduanForm = { nama_pengadu: '', no_wa: '', jenis_layanan: 'Laporan Kebersihan', lokasi_kejadian: '', detail_pengaduan: '' };
-    activePublicModal = null;
-    showToast('Pengaduan / saran berhasil dikirim. Terima kasih atas partisipasi Anda!', 'success');
+    if (submittingSurat) return;
+    submittingSurat = true;
+    try {
+      const payload = {
+        ...suratForm,
+        jenis_layanan: suratForm.jenis_layanan || appState.settings.kategori_surat[0] || 'Pembuatan KTP'
+      };
+      const res = await submitPublicSurat(payload);
+      suratForm = {
+        nama_pemohon: '',
+        nik_no_rumah: '',
+        no_wa: '',
+        jenis_layanan: appState.settings.kategori_surat[0] || 'Pembuatan KTP'
+      };
+      activePublicModal = null;
+      const tiket = res?.item?.id_tiket ? ` (${res.item.id_tiket})` : '';
+      showToast(`Permohonan surat${tiket} berhasil dikirim ke pengurus RT!`, 'success');
+    } catch (err) {
+      showToast(err?.message || 'Gagal mengirim permohonan surat.', 'danger');
+    } finally {
+      submittingSurat = false;
+    }
+  }
+
+  async function submitAduan(e) {
+    e.preventDefault();
+    if (submittingAduan) return;
+    submittingAduan = true;
+    try {
+      const res = await submitPublicPengaduan(aduanForm);
+      aduanForm = {
+        nama_pengadu: '',
+        no_wa: '',
+        jenis_layanan: 'Laporan Kebersihan',
+        lokasi_kejadian: '',
+        detail_pengaduan: ''
+      };
+      activePublicModal = null;
+      const tiket = res?.item?.id_tiket ? ` (${res.item.id_tiket})` : '';
+      showToast(`Pengaduan / saran${tiket} berhasil dikirim. Terima kasih atas partisipasi Anda!`, 'success');
+    } catch (err) {
+      showToast(err?.message || 'Gagal mengirim pengaduan.', 'danger');
+    } finally {
+      submittingAduan = false;
+    }
   }
 
   $effect(() => {
@@ -167,7 +213,7 @@
             type="button"
             class="btn fw-semibold px-4 py-2 rounded-3 text-white"
             style="background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.32);"
-            onclick={() => (activePublicModal = 'surat')}
+            onclick={() => openPublicModal('surat')}
           >
             <i class="fa-solid fa-file-signature me-2"></i>Ajukan Surat
           </button>
@@ -180,14 +226,14 @@
           style="background: rgba(255,255,255,0.13); border: 1px solid rgba(255,255,255,0.22); backdrop-filter: blur(10px);"
         >
           <div class="small opacity-75 mb-1">Saldo Kas Terbuka</div>
-          <div class="fs-2 fw-bold font-display tabular-nums mb-3">{formatRupiah(totalSaldo)}</div>
+          <div class="fs-2 fw-bold font-display tabular-nums mb-3">{formatPrivateRupiah(totalSaldoRaw, vis.sisa_saldo_kas)}</div>
           <div class="d-flex justify-content-between small opacity-90 border-top pt-2" style="border-color: rgba(255,255,255,0.2) !important;">
             <span>Pemasukan</span>
-            <strong class="tabular-nums">{formatRupiah(totalPemasukan)}</strong>
+            <strong class="tabular-nums">{formatPrivateRupiah(totalPemasukanRaw, vis.pemasukan_iuran)}</strong>
           </div>
           <div class="d-flex justify-content-between small opacity-90 pt-1">
             <span>Pengeluaran</span>
-            <strong class="tabular-nums">{formatRupiah(totalPengeluaran)}</strong>
+            <strong class="tabular-nums">{formatPrivateRupiah(totalPengeluaranRaw, vis.kas_keluar)}</strong>
           </div>
         </div>
       </div>
@@ -210,7 +256,7 @@
           <div class="col-6 col-sm-3">
             <div class="ap-well p-3">
               <small class="text-ink-muted d-block mb-1">Total Warga</small>
-              <span class="fw-bold font-display fs-3 text-ink tabular-nums">{wargaAktif.length}</span>
+              <span class="fw-bold font-display fs-3 text-ink tabular-nums">{totalWargaAktif}</span>
             </div>
           </div>
           <div class="col-6 col-sm-3">
@@ -242,7 +288,7 @@
         </div>
         <div class="row g-3">
           <div class="col-6">
-            <button type="button" class="service-tile w-100" onclick={() => (activePublicModal = 'surat')}>
+            <button type="button" class="service-tile w-100" onclick={() => openPublicModal('surat')}>
               <span class="ap-kpi-icon accent mx-auto mb-2">
                 <i class="fa-solid fa-file-invoice"></i>
               </span>
@@ -251,7 +297,7 @@
             </button>
           </div>
           <div class="col-6">
-            <button type="button" class="service-tile w-100" onclick={() => (activePublicModal = 'aduan')}>
+            <button type="button" class="service-tile w-100" onclick={() => openPublicModal('aduan')}>
               <span class="ap-kpi-icon emerald mx-auto mb-2">
                 <i class="fa-solid fa-headset"></i>
               </span>
@@ -365,20 +411,20 @@
 
           <div class="ap-well p-4 text-center mb-3" style="border-left: 4px solid var(--accent);">
             <span class="text-ink-muted small fw-semibold d-block mb-1">Total Saldo Kas RT/RW</span>
-            <span class="fw-bold font-display text-accent fs-1 tabular-nums">{formatRupiah(totalSaldo)}</span>
+            <span class="fw-bold font-display text-accent fs-1 tabular-nums">{formatPrivateRupiah(totalSaldoRaw, vis.sisa_saldo_kas)}</span>
           </div>
 
           <div class="row g-3 mb-3">
             <div class="col-6">
               <div class="ap-well p-3">
                 <small class="text-ink-muted d-block">Total Pemasukan</small>
-                <span class="fw-bold font-display text-success fs-5 tabular-nums">{formatRupiah(totalPemasukan)}</span>
+                <span class="fw-bold font-display text-success fs-5 tabular-nums">{formatPrivateRupiah(totalPemasukanRaw, vis.pemasukan_iuran)}</span>
               </div>
             </div>
             <div class="col-6">
               <div class="ap-well p-3">
                 <small class="text-ink-muted d-block">Total Pengeluaran</small>
-                <span class="fw-bold font-display text-danger fs-5 tabular-nums">{formatRupiah(totalPengeluaran)}</span>
+                <span class="fw-bold font-display text-danger fs-5 tabular-nums">{formatPrivateRupiah(totalPengeluaranRaw, vis.kas_keluar)}</span>
               </div>
             </div>
           </div>
@@ -402,7 +448,9 @@
                 <div class="text-ink fw-medium text-truncate">{k.keperluan}</div>
                 <small class="text-ink-muted tabular-nums" style="font-size: 0.72rem;">{k.tanggal_keluar} • {k.kategori}</small>
               </div>
-              <span class="text-danger fw-bold tabular-nums text-nowrap">-{formatRupiah(k.jumlah)}</span>
+              <span class="text-danger fw-bold tabular-nums text-nowrap">
+                {vis.kas_keluar ? `-${formatPrivateRupiah(k.jumlah, true)}` : formatPrivateRupiah(k.jumlah, false)}
+              </span>
             </div>
           {:else}
             <div class="text-ink-muted small">Belum ada catatan pengeluaran.</div>
@@ -574,8 +622,16 @@
           </div>
         </div>
         <div class="ap-modal-footer">
-          <button type="button" class="btn btn-surface" onclick={() => (activePublicModal = null)}>Batal</button>
-          <button type="submit" class="btn btn-primary px-4">Kirim Permohonan</button>
+          <button type="button" class="btn btn-surface" disabled={submittingSurat} onclick={() => (activePublicModal = null)}>
+            Batal
+          </button>
+          <button type="submit" class="btn btn-primary px-4" disabled={submittingSurat}>
+            {#if submittingSurat}
+              <i class="fa-solid fa-spinner fa-spin me-1"></i> Mengirim...
+            {:else}
+              Kirim Permohonan
+            {/if}
+          </button>
         </div>
       </form>
     </div>
@@ -626,8 +682,16 @@
           </div>
         </div>
         <div class="ap-modal-footer">
-          <button type="button" class="btn btn-surface" onclick={() => (activePublicModal = null)}>Batal</button>
-          <button type="submit" class="btn btn-danger px-4 fw-semibold">Kirim Pengaduan</button>
+          <button type="button" class="btn btn-surface" disabled={submittingAduan} onclick={() => (activePublicModal = null)}>
+            Batal
+          </button>
+          <button type="submit" class="btn btn-danger px-4 fw-semibold" disabled={submittingAduan}>
+            {#if submittingAduan}
+              <i class="fa-solid fa-spinner fa-spin me-1"></i> Mengirim...
+            {:else}
+              Kirim Pengaduan
+            {/if}
+          </button>
         </div>
       </form>
     </div>

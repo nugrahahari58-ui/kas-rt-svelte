@@ -1,7 +1,9 @@
 <script>
-  import { appState, saveState, showToast, requestConfirm } from '../store.svelte.js';
+  import { createUmkm, deleteUmkm } from '../api.js';
+  import { appState, showToast, requestConfirm } from '../store.svelte.js';
 
   let showModal = $state(false);
+  let saving = $state(false);
   let form = $state({
     nama_pemilik: '',
     nama_usaha: '',
@@ -25,27 +27,37 @@
     showModal = true;
   }
 
-  function saveUmkm(e) {
+  async function saveUmkm(e) {
     e.preventDefault();
-    appState.umkm.unshift({
-      ...form,
-      id_umkm: 'UMKM-' + String(appState.umkm.length + 1).padStart(3, '0')
-    });
-    saveState();
-    showModal = false;
-    showToast(`UMKM "${form.nama_usaha}" berhasil ditambahkan.`, 'success');
+    if (saving) return;
+    saving = true;
+    try {
+      const res = await createUmkm({ ...form });
+      if (res.item) appState.umkm.unshift(res.item);
+      showModal = false;
+      showToast(`UMKM "${res.item?.nama_usaha || form.nama_usaha}" berhasil ditambahkan.`, 'success');
+    } catch (err) {
+      showToast(err?.message || 'Gagal menambahkan UMKM.', 'danger');
+    } finally {
+      saving = false;
+    }
   }
 
   function hapus(u) {
+    const targetId = u.id || u.id_umkm;
     requestConfirm({
       title: 'Hapus Data UMKM?',
       message: `Usaha "${u.nama_usaha}" milik ${u.nama_pemilik} akan dihapus dari direktori warga.`,
       confirmText: 'Ya, Hapus',
       variant: 'danger',
-      onConfirm: () => {
-        appState.umkm = appState.umkm.filter((item) => item.id_umkm !== u.id_umkm);
-        saveState();
-        showToast(`UMKM "${u.nama_usaha}" telah dihapus.`, 'warning');
+      onConfirm: async () => {
+        try {
+          await deleteUmkm(targetId);
+          appState.umkm = appState.umkm.filter((item) => (item.id || item.id_umkm) !== targetId);
+          showToast(`UMKM "${u.nama_usaha}" telah dihapus.`, 'warning');
+        } catch (err) {
+          showToast(err?.message || 'Gagal menghapus UMKM.', 'danger');
+        }
       }
     });
   }
@@ -161,8 +173,14 @@
           </div>
         </div>
         <div class="ap-modal-footer">
-          <button type="button" class="btn btn-surface" onclick={() => (showModal = false)}>Batal</button>
-          <button type="submit" class="btn btn-primary px-4">Simpan UMKM</button>
+          <button type="button" class="btn btn-surface" disabled={saving} onclick={() => (showModal = false)}>Batal</button>
+          <button type="submit" class="btn btn-primary px-4" disabled={saving}>
+            {#if saving}
+              <i class="fa-solid fa-spinner fa-spin me-1"></i> Menyimpan...
+            {:else}
+              Simpan UMKM
+            {/if}
+          </button>
         </div>
       </form>
     </div>

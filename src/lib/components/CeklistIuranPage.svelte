@@ -1,57 +1,136 @@
 <script>
-  import { appState, saveState, formatRupiah, MONTHS, showToast } from '../store.svelte.js';
+  import { ceklistBayarIuran, unceklistIuran } from '../api.js';
+  import {
+    appState,
+    formatRupiah,
+    getKategoriIuran,
+    getKategoriIuranBadgeClass,
+    isWajibIuran,
+    MONTHS,
+    showToast
+  } from '../store.svelte.js';
 
   let tahun = $state('2026');
   let search = $state('');
+  let modeTanpaKas = $state(false);
+  let showNonWajib = $state(false);
+  let busyCells = $state({});
 
   const years = ['2025', '2026', '2027'];
 
-  let kepalaKeluarga = $derived(
+  let semuaKepalaKeluargaAktif = $derived(
     appState.warga.filter(
-      (w) =>
-        (w.status_warga || 'Aktif') === 'Aktif' &&
-        w.posisi_keluarga === 'Kepala Keluarga' &&
-        (w.nama.toLowerCase().includes(search.toLowerCase()) ||
-          String(w.no_rumah || '').toLowerCase().includes(search.toLowerCase()))
+      (w) => (w.status_warga || 'Aktif') === 'Aktif' && w.posisi_keluarga === 'Kepala Keluarga'
     )
   );
 
-  function isPaid(id_warga, fullMonth) {
-    return appState.iuran.some(
+  let wajibIuranList = $derived(semuaKepalaKeluargaAktif.filter((w) => isWajibIuran(w)));
+  let bebasIuranList = $derived(semuaKepalaKeluargaAktif.filter((w) => !isWajibIuran(w)));
+
+  let kepalaKeluarga = $derived.by(() => {
+    const source = showNonWajib ? semuaKepalaKeluargaAktif : wajibIuranList;
+    const q = search.trim().toLowerCase();
+    if (!q) return source;
+    return source.filter(
+      (w) =>
+        String(w.nama || '').toLowerCase().includes(q) ||
+        String(w.no_rumah || '').toLowerCase().includes(q) ||
+        String(w.keterangan_iuran || '').toLowerCase().includes(q)
+    );
+  });
+
+  function cellKey(id_warga, fullMonth) {
+    return `${id_warga}-${tahun}-${fullMonth}`;
+  }
+
+  function findKasPayment(id_warga, fullMonth) {
+    return appState.iuran.find(
       (tx) => tx.id_warga === id_warga && String(tx.tahun) === String(tahun) && tx.bulan === fullMonth
     );
   }
 
-  function toggleBayar(warga, fullMonth) {
-    const idx = appState.iuran.findIndex(
-      (tx) => tx.id_warga === warga.id_warga && String(tx.tahun) === String(tahun) && tx.bulan === fullMonth
+  function findTanpaKasPayment(id_warga, fullMonth) {
+    return appState.ceklistTanpaKas.find(
+      (item) => item.id_warga === id_warga && String(item.tahun) === String(tahun) && item.bulan === fullMonth
     );
-    if (idx !== -1) {
-      appState.iuran.splice(idx, 1);
-      showToast(`Iuran ${warga.nama} (${fullMonth} ${tahun}) dibatalkan.`, 'info', 2200);
-    } else {
-      appState.iuran.unshift({
-        id_iuran: 'TX-I-' + Date.now().toString().slice(-4),
-        id_warga: warga.id_warga,
-        nama_pembayar: warga.nama,
-        bulan: fullMonth,
-        tahun: tahun,
-        kategori: 'Iuran Bulanan',
-        jumlah: Number(appState.settings.nominal_iuran || 50000),
-        tanggal_bayar: new Date().toISOString().slice(0, 10),
-        petugas: appState.user.username
-      });
-      showToast(`Iuran ${warga.nama} (${fullMonth} ${tahun}) ditandai LUNAS.`, 'success', 2200);
+  }
+
+  function findPayment(id_warga, fullMonth) {
+    return findKasPayment(id_warga, fullMonth) || findTanpaKasPayment(id_warga, fullMonth);
+  }
+
+  function isPaid(id_warga, fullMonth) {
+    return Boolean(findPayment(id_warga, fullMonth));
+  }
+
+  async function toggleBayar(warga, fullMonth) {
+    if (!isWajibIuran(warga)) return;
+    const key = cellKey(warga.id_warga, fullMonth);
+    if (busyCells[key]) return;
+    busyCells[key] = true;
+
+    const existing = findPayment(warga.id_warga, fullMonth);
+    try {
+      if (existing) {
+        const res = await unceklistIuran({
+          id_warga: warga.id_warga,
+          bulan: fullMonth,
+          tahun
+        });
+        appState.iuran = appState.iuran.filter(
+          (tx) => !(tx.id_warga === warga.id_warga && String(tx.tahun) === String(tahun) && tx.bulan === fullMonth)
+        );
+        appState.ceklistTanpaKas = appState.ceklistTanpaKas.filter(
+          (item) => !(item.id_warga === warga.id_warga && String(item.tahun) === String(tahun) && item.bulan === fullMonth)
+        );
+        if (res?.ringkasanKas) appState.ringkasanKas = res.ringkasanKas;
+        showToast(`Iuran ${warga.nama} (${fullMonth} ${tahun}) dibatalkan.`, 'info', 2400);
+      } else {
+        const res = await ceklistBayarIuran({
+          id_warga: warga.id_warga,
+          bulan: fullMonth,
+          tahun,
+          tanpa_kas: modeTanpaKas
+        });
+        if (res?.tanpa_kas && res?.ceklistTanpaKasItem) {
+          const alreadyExists = appState.ceklistTanpaKas.some(
+            (item) => item.id_warga === warga.id_warga && String(item.tahun) === String(tahun) && item.bulan === fullMonth
+          );
+          if (!alreadyExists) {
+            appState.ceklistTanpaKas.push(res.ceklistTanpaKasItem);
+          }
+          if (res?.ringkasanKas) appState.ringkasanKas = res.ringkasanKas;
+          showToast('Berhasil menandai Lunas.', 'success', 2600);
+        } else if (res?.item) {
+          appState.iuran.unshift(res.item);
+          if (res?.ringkasanKas) appState.ringkasanKas = res.ringkasanKas;
+          const nominal = Number(res?.tarif_nominal ?? res?.item?.jumlah ?? appState.settings.nominal_iuran);
+          showToast(`Iuran ${warga.nama} (${fullMonth} ${tahun}) LUNAS (${formatRupiah(nominal)}).`, 'success', 2800);
+        }
+      }
+    } catch (err) {
+      showToast(err?.message || 'Gagal memperbarui status pembayaran iuran.', 'danger');
+    } finally {
+      delete busyCells[key];
     }
-    saveState();
   }
 
   function countPaid(id_warga) {
     return MONTHS.filter((m) => isPaid(id_warga, m.full)).length;
   }
+
+  function sumPaid(id_warga) {
+    return MONTHS.reduce((acc, m) => {
+      const kas = findKasPayment(id_warga, m.full);
+      if (kas) return acc + Number(kas.jumlah || 0);
+      const tanpaKas = findTanpaKasPayment(id_warga, m.full);
+      if (tanpaKas) return acc + Number(tanpaKas.nominal ?? appState.settings.nominal_iuran ?? 0);
+      return acc;
+    }, 0);
+  }
 </script>
 
-<!-- Year Pill Selector & Search -->
+<!-- Year Pill Selector, Mode Toggle & Search -->
 <div class="ap-card mb-4">
   <div class="p-3 d-flex flex-wrap justify-content-between align-items-center gap-3">
     <div class="d-flex flex-wrap align-items-center gap-3">
@@ -63,17 +142,77 @@
         {/each}
       </div>
 
+      <div class="ap-tabs" role="group" aria-label="Mode pencatatan ceklist iuran">
+        <button
+          type="button"
+          class="ap-tab-btn"
+          class:active={!modeTanpaKas}
+          aria-pressed={!modeTanpaKas}
+          onclick={() => (modeTanpaKas = false)}
+        >
+          <i class="fa-solid fa-wallet me-1"></i>Catat Kas (Normal)
+        </button>
+        <button
+          type="button"
+          class="ap-tab-btn"
+          class:active={modeTanpaKas}
+          aria-pressed={modeTanpaKas}
+          onclick={() => (modeTanpaKas = true)}
+        >
+          <i class="fa-solid fa-check-double me-1"></i>Tandai Lunas (Sudah Masuk Saldo Awal)
+        </button>
+      </div>
+
       <div class="input-icon-wrap" style="min-width: 220px;">
         <i class="fa-solid fa-magnifying-glass"></i>
         <input type="text" class="form-control" placeholder="Cari kepala keluarga / rumah..." bind:value={search} />
       </div>
     </div>
 
-    <div class="ap-well px-3 py-2 small text-ink-secondary">
-      <i class="fa-solid fa-circle-info text-accent me-1"></i>
-      Tarif default: <b class="text-ink tabular-nums">{formatRupiah(appState.settings.nominal_iuran)}</b>/bln • Sinkron otomatis ke Arus Kas
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <div class="ap-well px-3 py-2 small text-ink-secondary tabular-nums d-inline-flex align-items-center gap-2">
+        <i class="fa-solid fa-house-user text-accent"></i>
+        <span>
+          <b class="text-ink">{wajibIuranList.length}</b> Wajib Iuran
+          {#if bebasIuranList.length > 0}
+            • <b class="text-ink">{bebasIuranList.length}</b> Bebas/Kosong
+          {/if}
+        </span>
+      </div>
+
+      {#if bebasIuranList.length > 0}
+        <button
+          type="button"
+          class="btn btn-sm {showNonWajib ? 'btn-soft-accent' : 'btn-surface'} px-3 py-2"
+          aria-pressed={showNonWajib}
+          onclick={() => (showNonWajib = !showNonWajib)}
+        >
+          <i class="fa-solid {showNonWajib ? 'fa-eye-slash' : 'fa-eye'} me-1"></i>
+          {showNonWajib ? 'Sembunyikan Bebas/Kosong' : 'Tampilkan Bebas Iuran / Kosong'}
+        </button>
+      {/if}
+
+      <div class="ap-well px-3 py-2 small text-ink-secondary">
+        <i class="fa-solid fa-circle-info text-accent me-1"></i>
+        Tarif default: <b class="text-ink tabular-nums">{formatRupiah(appState.settings.nominal_iuran)}</b>/bln •
+        {modeTanpaKas ? 'Tidak menambah Arus Kas' : 'Sinkron otomatis ke Arus Kas'}
+      </div>
     </div>
   </div>
+  {#if modeTanpaKas}
+    <div class="px-3 pb-3 pt-0">
+      <div
+        class="ap-well px-3 py-2 small text-ink-secondary d-flex align-items-center gap-2"
+        style="border-left: 3px solid var(--amber);"
+      >
+        <i class="fa-solid fa-circle-info text-warning"></i>
+        <span>
+          Mode aktif: klik sel untuk menandai <b class="text-ink">Lunas</b> tanpa menambah
+          <b class="text-ink">Pemasukan Iuran</b> maupun <b class="text-ink">Total Saldo Kas</b>.
+        </span>
+      </div>
+    </div>
+  {/if}
 </div>
 
 <!-- 12-Month Matrix -->
@@ -92,30 +231,71 @@
       </thead>
       <tbody>
         {#each kepalaKeluarga as w (w.id_warga)}
-          {@const paid = countPaid(w.id_warga)}
-          {@const sisa = 12 - paid}
-          <tr>
+          {@const wajib = isWajibIuran(w)}
+          {@const katIuran = getKategoriIuran(w)}
+          {@const paid = wajib ? countPaid(w.id_warga) : 0}
+          {@const sisa = wajib ? 12 - paid : 0}
+          {@const paidAmount = wajib ? sumPaid(w.id_warga) : 0}
+          <tr class:opacity-75={!wajib}>
             <td>
-              <div class="fw-semibold text-ink">{w.nama}</div>
-              <small class="text-ink-muted">{w.no_rumah}</small>
+              <div class="d-flex align-items-center gap-2 flex-wrap">
+                <span class="fw-semibold text-ink">{w.nama}</span>
+                {#if !wajib}
+                  <span class="ap-badge {getKategoriIuranBadgeClass(katIuran)}" style="font-size: 0.65rem; padding: 0.14rem 0.48rem;">
+                    {katIuran}
+                  </span>
+                {/if}
+              </div>
+              <small class="text-ink-muted d-block">
+                {w.no_rumah}{#if !wajib && w.keterangan_iuran} • {w.keterangan_iuran}{/if}
+              </small>
             </td>
             <td class="text-center tabular-nums">
-              <div class="small text-ink-muted">{paid} Bln</div>
-              <div class="fw-bold text-success small">{formatRupiah(paid * appState.settings.nominal_iuran)}</div>
+              {#if wajib}
+                <div class="small text-ink-muted">{paid} Bln</div>
+                <div class="fw-bold text-success small">{formatRupiah(paidAmount)}</div>
+              {:else}
+                <span class="ap-badge {getKategoriIuranBadgeClass(katIuran)}" style="font-size: 0.68rem;">
+                  Bebas
+                </span>
+              {/if}
             </td>
             <td class="text-center tabular-nums">
-              <div class="small text-ink-muted">{sisa} Bln</div>
-              <div class="fw-bold text-danger small">{formatRupiah(sisa * appState.settings.nominal_iuran)}</div>
+              {#if wajib}
+                <div class="small text-ink-muted">{sisa} Bln</div>
+                <div class="fw-bold text-danger small">{formatRupiah(sisa * appState.settings.nominal_iuran)}</div>
+              {:else}
+                <span class="small text-ink-muted">—</span>
+              {/if}
             </td>
             {#each MONTHS as m (m.key)}
+              {@const paidCell = wajib ? isPaid(w.id_warga, m.full) : false}
               <td class="text-center">
-                <input
-                  type="checkbox"
-                  class="ceklist-checkbox"
-                  aria-label="Iuran {w.nama} bulan {m.full} {tahun}"
-                  checked={isPaid(w.id_warga, m.full)}
-                  onchange={() => toggleBayar(w, m.full)}
-                />
+                {#if wajib}
+                  <div class="d-inline-flex flex-column align-items-center gap-1">
+                    <input
+                      type="checkbox"
+                      class="ceklist-checkbox"
+                      aria-label="Iuran {w.nama} bulan {m.full} {tahun}"
+                      checked={paidCell}
+                      disabled={Boolean(busyCells[cellKey(w.id_warga, m.full)])}
+                      onchange={() => toggleBayar(w, m.full)}
+                    />
+                    {#if paidCell}
+                      <span class="ap-badge ap-badge-success" style="font-size: 0.65rem; padding: 0.12rem 0.4rem;">
+                        Lunas
+                      </span>
+                    {/if}
+                  </div>
+                {:else}
+                  <span
+                    class="ap-badge {getKategoriIuranBadgeClass(katIuran)}"
+                    style="font-size: 0.62rem; padding: 0.12rem 0.4rem;"
+                    title="Tidak ditagih ({katIuran})"
+                  >
+                    {katIuran === 'Tidak Mampu' ? 'Bebas' : katIuran}
+                  </span>
+                {/if}
               </td>
             {/each}
           </tr>

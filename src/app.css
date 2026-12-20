@@ -375,6 +375,21 @@ h6,
   color: var(--rose);
 }
 
+.ap-badge-info {
+  background: var(--sky-soft);
+  color: var(--sky);
+}
+
+.ap-badge-indigo {
+  background: rgba(99, 102, 241, 0.13);
+  color: #4f46e5;
+}
+
+[data-theme='dark'] .ap-badge-indigo {
+  background: rgba(129, 140, 248, 0.16);
+  color: #a5b4fc;
+}
+
 .ap-badge-neutral {
   background: var(--bg-well);
   color: var(--ink-secondary);

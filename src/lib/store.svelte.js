@@ -1,4 +1,12 @@
-const STORAGE_KEY = 'kas_rt_svelte_v1';
+import {
+  clearAuthToken,
+  fetchAdminBootstrap,
+  fetchMe,
+  fetchPublicBootstrap,
+  getAuthToken,
+  setUnauthorizedHandler
+} from './api.js';
+
 const THEME_STORAGE_KEY = 'kas_rt_theme_prefs';
 
 export const ACCENT_PRESETS = [
@@ -11,69 +19,21 @@ export const ACCENT_PRESETS = [
 
 const VALID_ACCENTS = ACCENT_PRESETS.map((a) => a.id);
 
-const defaultData = {
-  settings: {
-    rt_name: 'RT 01 / RW 02',
-    rt_sub: 'Kebersamaan Membangun Lingkungan',
-    hero_title: 'Bersama Warga, Membangun Lingkungan yang Nyaman dan Harmonis',
-    hero_subtitle: 'Platform digital untuk memudahkan komunikasi, informasi, dan pelayanan di lingkungan rukun tetangga dan rukun warga.',
-    nominal_iuran: 50000,
-    kategori_pemasukan: ['Iuran Bulanan', 'Sumbangan', 'Lain-lain'],
-    kategori_pengeluaran: ['Kebersihan', 'Keamanan', 'Sosial', 'Operasional', 'Lain-lain'],
-    kategori_aset: ['Peralatan', 'Perlengkapan Acara', 'Alat Kebersihan', 'Lain-lain'],
-    kategori_surat: ['Pembuatan KTP', 'Pembuatan KK', 'Surat Keterangan Domisili', 'Surat Keterangan Usaha', 'Lainnya']
-  },
-  warga: [
-    { id_warga: 'W-001', no_kk: '3271011234560001', nik: '3271012345670001', nama: 'Budi Santoso', no_rumah: 'A-01', jenis_kelamin: 'Laki-laki', agama: 'Islam', tanggal_lahir: '1990-05-15', status_tinggal: 'Tetap', status_pernikahan: 'Menikah', posisi_keluarga: 'Kepala Keluarga', no_hp: '081234567890', status_warga: 'Aktif' },
-    { id_warga: 'W-002', no_kk: '3271011234560001', nik: '3271012345670002', nama: 'Siti Aminah', no_rumah: 'A-01', jenis_kelamin: 'Perempuan', agama: 'Islam', tanggal_lahir: '1995-10-20', status_tinggal: 'Tetap', status_pernikahan: 'Menikah', posisi_keluarga: 'Anggota Keluarga', no_hp: '089876543210', status_warga: 'Aktif' },
-    { id_warga: 'W-003', no_kk: '3271011234560002', nik: '3271012345670003', nama: 'Joko Widodo', no_rumah: 'B-05', jenis_kelamin: 'Laki-laki', agama: 'Islam', tanggal_lahir: '1965-06-21', status_tinggal: 'Tetap', status_pernikahan: 'Menikah', posisi_keluarga: 'Kepala Keluarga', no_hp: '08111222333', status_warga: 'Aktif' },
-    { id_warga: 'W-004', no_kk: '3271011234560003', nik: '3271012345670004', nama: 'Dewi Lestari', no_rumah: 'C-12', jenis_kelamin: 'Perempuan', agama: 'Kristen', tanggal_lahir: '1988-12-05', status_tinggal: 'Kontrak', status_pernikahan: 'Menikah', posisi_keluarga: 'Kepala Keluarga', no_hp: '085711122233', status_warga: 'Aktif' }
-  ],
-  iuran: [
-    { id_iuran: 'TX-I-001', id_warga: 'W-001', nama_pembayar: 'Budi Santoso', bulan: 'Januari', tahun: '2026', kategori: 'Iuran Bulanan', jumlah: 50000, tanggal_bayar: '2026-01-05', petugas: 'admin' },
-    { id_iuran: 'TX-I-002', id_warga: 'W-003', nama_pembayar: 'Joko Widodo', bulan: 'Januari', tahun: '2026', kategori: 'Iuran Bulanan', jumlah: 50000, tanggal_bayar: '2026-01-06', petugas: 'admin' },
-    { id_iuran: 'TX-I-003', id_warga: 'W-001', nama_pembayar: 'Budi Santoso', bulan: 'Februari', tahun: '2026', kategori: 'Iuran Bulanan', jumlah: 50000, tanggal_bayar: '2026-02-05', petugas: 'admin' },
-    { id_iuran: 'TX-I-004', id_warga: 'EXTERNAL', nama_pembayar: 'Donatur Blok A', bulan: 'Februari', tahun: '2026', kategori: 'Sumbangan', jumlah: 250000, tanggal_bayar: '2026-02-10', petugas: 'admin' }
-  ],
-  kasKeluar: [
-    { id_keluar: 'TX-K-001', keperluan: 'Pembelian Lampu Jalan Gang 3', kategori: 'Operasional', jumlah: 150000, tanggal_keluar: '2026-01-15', petugas: 'admin' },
-    { id_keluar: 'TX-K-002', keperluan: 'Konsumsi Kerja Bakti Bulanan', kategori: 'Kebersihan', jumlah: 100000, tanggal_keluar: '2026-01-20', petugas: 'admin' }
-  ],
-  aset: [
-    { id_aset: 'AST-001', nama_barang: 'Tenda RT', kategori: 'Perlengkapan Acara', jumlah_total: 3, jumlah_tersedia: 2, kondisi_fisik: 'Baik', keterangan_lokasi: 'Gudang Balai Warga' },
-    { id_aset: 'AST-002', nama_barang: 'Kursi Plastik', kategori: 'Perlengkapan Acara', jumlah_total: 150, jumlah_tersedia: 120, kondisi_fisik: 'Baik', keterangan_lokasi: 'Balai Warga' },
-    { id_aset: 'AST-003', nama_barang: 'Sound System', kategori: 'Peralatan', jumlah_total: 2, jumlah_tersedia: 1, kondisi_fisik: 'Baik', keterangan_lokasi: 'Pos Ronda' }
-  ],
-  agenda: [
-    { id_agenda: 'AGD-001', judul_kegiatan: 'Kerja Bakti Lingkungan', kategori: 'GORO', tanggal_jam: '25 Mei 2026 (07.00 WIB)', lokasi: 'Lapangan RT', status: 'AKAN DATANG' },
-    { id_agenda: 'AGD-002', judul_kegiatan: 'Rapat Pengurus RT', kategori: 'RAPAT', tanggal_jam: '28 Mei 2026 (19.30 WIB)', lokasi: 'Rumah Ketua RT', status: 'TERJADWAL' }
-  ],
-  pengumuman: [
-    { id_pengumuman: 'PGM-001', tanggal: '2026-05-20', tipe: 'PENTING', judul: 'Jadwal Pengangkutan Sampah Baru', isi_pengumuman: 'Mulai bulan depan pengangkutan sampah dilakukan setiap hari Selasa dan Jumat pagi.' }
-  ],
-  umkm: [
-    { id_umkm: 'UMKM-001', nama_pemilik: 'Budi Santoso', nama_usaha: 'Katering Berkah Jaya', kategori_usaha: 'Kuliner / Makanan & Minuman', deskripsi: 'Menerima pesanan nasi kotak dan aneka kue basah.', no_hp: '081234567890', alamat_lokasi: 'Blok A-01', status: 'Aktif' },
-    { id_umkm: 'UMKM-002', nama_pemilik: 'Dewi Lestari', nama_usaha: 'Dewi Laundry & Dry Clean', kategori_usaha: 'Jasa / Service', deskripsi: 'Cuci bersih, wangi, kilat 1 hari selesai.', no_hp: '085711122233', alamat_lokasi: 'Blok C-12', status: 'Aktif' }
-  ],
-  permohonanSurat: [
-    { id_tiket: 'SRT-001', tanggal: '2026-06-01', jenis_layanan: 'Pembuatan KTP', nama_pemohon: 'Budi Santoso', no_wa: '081234567890', nik_no_rumah: '3271012345670001 / A-01', no_surat: '001/RT01/VI/2026', status: 'Selesai' }
-  ],
-  peminjamanAset: [
-    { id_tiket: 'PJM-001', tanggal: '2026-06-02', nama_peminjam: 'Joko Widodo', no_wa: '08111222333', no_rumah: 'B-05', barang: 'Kursi Plastik', jumlah_unit: 30, status: 'Disetujui' }
-  ],
-  pengaduanSaran: [
-    { id_tiket: 'ADN-001', tanggal: '2026-06-03', jenis_layanan: 'Laporan Kebersihan', nama_pengadu: 'Dewi Lestari', no_wa: '085711122233', lokasi_kejadian: 'Taman Blok B', detail_pengaduan: 'Lampu taman mati sejak kemarin malam.', status: 'Pending' }
-  ]
+export const DEFAULT_VISIBILITAS_KEUANGAN = {
+  saldo_awal: true,
+  pemasukan_iuran: true,
+  kas_keluar: true,
+  sisa_saldo_kas: true
 };
 
-function loadSavedData() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
-  } catch (e) {
-    console.error(e);
-  }
-  return structuredClone(defaultData);
+export function normalizeVisibilitasKeuangan(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    saldo_awal: typeof src.saldo_awal === 'boolean' ? src.saldo_awal : true,
+    pemasukan_iuran: typeof src.pemasukan_iuran === 'boolean' ? src.pemasukan_iuran : true,
+    kas_keluar: typeof src.kas_keluar === 'boolean' ? src.kas_keluar : true,
+    sisa_saldo_kas: typeof src.sisa_saldo_kas === 'boolean' ? src.sisa_saldo_kas : true
+  };
 }
 
 function loadThemePrefs() {
@@ -108,20 +68,56 @@ function persistThemePrefs(theme, accent) {
   }
 }
 
-const initial = loadSavedData();
 const initialTheme = loadThemePrefs();
 applyThemeToDom(initialTheme.theme, initialTheme.accent);
 
 export const appState = $state({
+  loading: true,
+  dbError: null,
   isLoggedIn: false,
   showLoginModal: false,
   mobileSidebarOpen: false,
   activePage: 'dashboard',
-  user: { username: 'admin', fullname: 'Super Admin', role: 'Admin' },
-  ...initial
+  user: null,
+  settings: {
+    rt_name: '',
+    rt_sub: '',
+    hero_title: '',
+    hero_subtitle: '',
+    nominal_iuran: 0,
+    kategori_pemasukan: [],
+    kategori_pengeluaran: [],
+    kategori_aset: [],
+    kategori_surat: [],
+    visibilitas_keuangan: { ...DEFAULT_VISIBILITAS_KEUANGAN }
+  },
+  ringkasanKas: {
+    saldo_awal: 0,
+    total_pemasukan: 0,
+    total_pengeluaran: 0,
+    saldo_berjalan: 0
+  },
+  statsWarga: {
+    total_aktif: 0,
+    kepala_keluarga: 0,
+    laki_laki: 0,
+    perempuan: 0
+  },
+  warga: [],
+  iuran: [],
+  ceklistTanpaKas: [],
+  kasKeluar: [],
+  aset: [],
+  agenda: [],
+  pengumuman: [],
+  umkm: [],
+  permohonanSurat: [],
+  peminjamanAset: [],
+  pengaduanSaran: [],
+  tarifIuran: []
 });
 
-// Non-persisted UI preferences & feedback state (never serialized into kas_rt_svelte_v1)
+// UI preferences & feedback state
 export const uiState = $state({
   theme: initialTheme.theme,
   accent: initialTheme.accent,
@@ -133,6 +129,135 @@ export const uiState = $state({
 
 const toastTimers = new Map();
 let toastSeq = 0;
+
+function applyBootstrapPayload(data, includeAdmin = false) {
+  if (!data) return;
+
+  if (data.settings) {
+    appState.settings = {
+      rt_name: data.settings.rt_name ?? '',
+      rt_sub: data.settings.rt_sub ?? '',
+      hero_title: data.settings.hero_title ?? '',
+      hero_subtitle: data.settings.hero_subtitle ?? '',
+      nominal_iuran: Number(data.settings.nominal_iuran ?? 0),
+      kategori_pemasukan: Array.isArray(data.settings.kategori_pemasukan) ? data.settings.kategori_pemasukan : [],
+      kategori_pengeluaran: Array.isArray(data.settings.kategori_pengeluaran) ? data.settings.kategori_pengeluaran : [],
+      kategori_aset: Array.isArray(data.settings.kategori_aset) ? data.settings.kategori_aset : [],
+      kategori_surat: Array.isArray(data.settings.kategori_surat) ? data.settings.kategori_surat : [],
+      visibilitas_keuangan: normalizeVisibilitasKeuangan(data.settings.visibilitas_keuangan)
+    };
+  }
+
+  if (data.ringkasanKas) {
+    appState.ringkasanKas = {
+      saldo_awal: data.ringkasanKas.saldo_awal === null ? null : Number(data.ringkasanKas.saldo_awal ?? 0),
+      total_pemasukan: data.ringkasanKas.total_pemasukan === null ? null : Number(data.ringkasanKas.total_pemasukan ?? 0),
+      total_pengeluaran: data.ringkasanKas.total_pengeluaran === null ? null : Number(data.ringkasanKas.total_pengeluaran ?? 0),
+      saldo_berjalan: data.ringkasanKas.saldo_berjalan === null ? null : Number(data.ringkasanKas.saldo_berjalan ?? 0)
+    };
+  }
+
+  if (data.statsWarga) {
+    appState.statsWarga = {
+      total_aktif: Number(data.statsWarga.total_aktif ?? 0),
+      kepala_keluarga: Number(data.statsWarga.kepala_keluarga ?? 0),
+      laki_laki: Number(data.statsWarga.laki_laki ?? 0),
+      perempuan: Number(data.statsWarga.perempuan ?? 0)
+    };
+  }
+
+  appState.iuran = Array.isArray(data.iuran) ? data.iuran : [];
+  appState.kasKeluar = Array.isArray(data.kasKeluar) ? data.kasKeluar : [];
+  appState.aset = Array.isArray(data.aset) ? data.aset : [];
+  appState.agenda = Array.isArray(data.agenda) ? data.agenda : [];
+  appState.pengumuman = Array.isArray(data.pengumuman) ? data.pengumuman : [];
+  appState.umkm = Array.isArray(data.umkm) ? data.umkm : [];
+
+  if (includeAdmin) {
+    appState.warga = Array.isArray(data.warga) ? data.warga : [];
+    appState.ceklistTanpaKas = Array.isArray(data.ceklistTanpaKas) ? data.ceklistTanpaKas : [];
+    appState.permohonanSurat = Array.isArray(data.permohonanSurat) ? data.permohonanSurat : [];
+    appState.peminjamanAset = Array.isArray(data.peminjamanAset) ? data.peminjamanAset : [];
+    appState.pengaduanSaran = Array.isArray(data.pengaduanSaran) ? data.pengaduanSaran : [];
+    appState.tarifIuran = Array.isArray(data.tarifIuran) ? data.tarifIuran : [];
+  } else {
+    appState.warga = [];
+    appState.ceklistTanpaKas = [];
+    appState.permohonanSurat = [];
+    appState.peminjamanAset = [];
+    appState.pengaduanSaran = [];
+    appState.tarifIuran = [];
+  }
+}
+
+export async function refreshPublicData() {
+  const data = await fetchPublicBootstrap();
+  applyBootstrapPayload(data, false);
+  appState.dbError = null;
+  return data;
+}
+
+export async function refreshAdminData() {
+  const data = await fetchAdminBootstrap();
+  applyBootstrapPayload(data, true);
+  appState.dbError = null;
+  return data;
+}
+
+export async function initApp() {
+  appState.loading = true;
+  appState.dbError = null;
+  try {
+    const token = getAuthToken();
+    if (token) {
+      try {
+        const me = await fetchMe();
+        appState.user = me.user;
+        appState.isLoggedIn = true;
+        await refreshAdminData();
+        return;
+      } catch (authErr) {
+        if (authErr?.status === 401 || authErr?.status === 403) {
+          clearAuthToken();
+          appState.isLoggedIn = false;
+          appState.user = null;
+        } else {
+          throw authErr;
+        }
+      }
+    }
+    await refreshPublicData();
+  } catch (err) {
+    appState.dbError = err?.message || 'Gagal memuat data dari server database PostgreSQL.';
+  } finally {
+    appState.loading = false;
+  }
+}
+
+export async function logoutSession(silent = false) {
+  clearAuthToken();
+  appState.isLoggedIn = false;
+  appState.user = null;
+  appState.ceklistTanpaKas = [];
+  appState.mobileSidebarOpen = false;
+  appState.activePage = 'dashboard';
+  uiState.showCommandPalette = false;
+  try {
+    await refreshPublicData();
+  } catch (err) {
+    appState.dbError = err?.message || 'Gagal memuat ulang data portal publik.';
+  }
+  if (!silent) {
+    showToast('Anda telah keluar dari panel pengurus.', 'info');
+  }
+}
+
+setUnauthorizedHandler(() => {
+  if (appState.isLoggedIn) {
+    logoutSession(true);
+    showToast('Sesi login telah berakhir. Silakan masuk kembali.', 'warning');
+  }
+});
 
 export function setTheme(mode) {
   const next = mode === 'dark' ? 'dark' : 'light';
@@ -197,25 +322,8 @@ export function closeConfirm() {
   uiState.confirmDialog = null;
 }
 
-export function saveState() {
-  try {
-    const dataToSave = {
-      settings: appState.settings,
-      warga: appState.warga,
-      iuran: appState.iuran,
-      kasKeluar: appState.kasKeluar,
-      aset: appState.aset,
-      agenda: appState.agenda,
-      pengumuman: appState.pengumuman,
-      umkm: appState.umkm,
-      permohonanSurat: appState.permohonanSurat,
-      peminjamanAset: appState.peminjamanAset,
-      pengaduanSaran: appState.pengaduanSaran
-    };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(dataToSave));
-  } catch (e) {
-    console.error('Gagal menyimpan ke localStorage:', e);
-  }
+export function isSuperAdmin(user = appState.user) {
+  return ['SUPER_ADMIN', 'ADMIN'].includes(String(user?.role || '').toUpperCase());
 }
 
 export function formatRupiah(angka) {
@@ -226,11 +334,37 @@ export function formatRupiah(angka) {
   }).format(Number(angka) || 0);
 }
 
+export function formatPrivateRupiah(val, isVisible = true) {
+  return isVisible && val !== null && val !== undefined ? formatRupiah(val) : 'Rp •••••••';
+}
+
 export function maskNIK(nik) {
   if (!nik) return '-';
   const s = String(nik);
   if (s.length <= 6) return s;
   return s.slice(0, 6) + '*'.repeat(s.length - 6);
+}
+
+export const KATEGORI_IURAN_OPTIONS = [
+  { value: 'Aktif', label: 'Aktif (Wajib Iuran)', shortLabel: 'Aktif', badgeClass: 'ap-badge-success' },
+  { value: 'Pengurus', label: 'Pengurus (Bebas Iuran)', shortLabel: 'Pengurus', badgeClass: 'ap-badge-indigo' },
+  { value: 'Tidak Mampu', label: 'Tidak Mampu (Bebas Iuran)', shortLabel: 'Tidak Mampu', badgeClass: 'ap-badge-info' },
+  { value: 'Kosong', label: 'Kosong (Rumah Kosong / Bebas Iuran)', shortLabel: 'Kosong', badgeClass: 'ap-badge-danger' }
+];
+
+export function getKategoriIuran(warga) {
+  return warga?.kategori_iuran || 'Aktif';
+}
+
+export function isWajibIuran(warga) {
+  if ((warga?.status_warga || 'Aktif') !== 'Aktif') return false;
+  if (typeof warga?.wajib_iuran === 'boolean') return warga.wajib_iuran;
+  return getKategoriIuran(warga) === 'Aktif';
+}
+
+export function getKategoriIuranBadgeClass(kategori) {
+  const match = KATEGORI_IURAN_OPTIONS.find((opt) => opt.value === (kategori || 'Aktif'));
+  return match ? match.badgeClass : 'ap-badge-neutral';
 }
 
 export const MONTHS = [

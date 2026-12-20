@@ -1,14 +1,43 @@
 <script>
-  import { appState, saveState, showToast } from '../store.svelte.js';
+  import { updatePengaduanStatus, updateSuratStatus } from '../api.js';
+  import { appState, showToast } from '../store.svelte.js';
 
   let tab = $state('surat');
+  let busyId = $state(null);
 
-  function updateStatus(list, id, newStatus, label) {
-    const item = list.find((x) => x.id_tiket === id);
-    if (item) {
-      item.status = newStatus;
-      saveState();
-      showToast(`Tiket ${id} (${label}) ditandai ${newStatus}.`, 'success');
+  async function selesaikanSurat(s) {
+    const targetId = s.id || s.id_tiket;
+    if (busyId) return;
+    busyId = targetId;
+    try {
+      const res = await updateSuratStatus(targetId, 'Selesai');
+      const idx = appState.permohonanSurat.findIndex((x) => (x.id || x.id_tiket) === targetId);
+      if (idx !== -1 && res?.item) {
+        appState.permohonanSurat[idx] = res.item;
+      }
+      showToast(`Tiket ${s.id_tiket} (${s.nama_pemohon}) ditandai Selesai.`, 'success');
+    } catch (err) {
+      showToast(err?.message || 'Gagal memperbarui status surat.', 'danger');
+    } finally {
+      busyId = null;
+    }
+  }
+
+  async function selesaikanPengaduan(a) {
+    const targetId = a.id || a.id_tiket;
+    if (busyId) return;
+    busyId = targetId;
+    try {
+      const res = await updatePengaduanStatus(targetId, 'Selesai');
+      const idx = appState.pengaduanSaran.findIndex((x) => (x.id || x.id_tiket) === targetId);
+      if (idx !== -1 && res?.item) {
+        appState.pengaduanSaran[idx] = res.item;
+      }
+      showToast(`Tiket ${a.id_tiket} (${a.nama_pengadu}) ditandai Selesai.`, 'success');
+    } catch (err) {
+      showToast(err?.message || 'Gagal memperbarui status pengaduan.', 'danger');
+    } finally {
+      busyId = null;
     }
   }
 </script>
@@ -61,7 +90,8 @@
                   <button
                     type="button"
                     class="btn btn-sm btn-soft-accent px-3"
-                    onclick={() => updateStatus(appState.permohonanSurat, s.id_tiket, 'Selesai', s.nama_pemohon)}
+                    disabled={busyId === (s.id || s.id_tiket)}
+                    onclick={() => selesaikanSurat(s)}
                   >
                     <i class="fa-solid fa-check me-1"></i> Tandai Selesai
                   </button>
@@ -116,7 +146,8 @@
                   <button
                     type="button"
                     class="btn btn-sm btn-soft-accent px-3"
-                    onclick={() => updateStatus(appState.pengaduanSaran, a.id_tiket, 'Selesai', a.nama_pengadu)}
+                    disabled={busyId === (a.id || a.id_tiket)}
+                    onclick={() => selesaikanPengaduan(a)}
                   >
                     <i class="fa-solid fa-check me-1"></i> Selesaikan
                   </button>

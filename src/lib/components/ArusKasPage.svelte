@@ -1,9 +1,19 @@
 <script>
-  import { appState, saveState, formatRupiah, MONTHS, showToast, requestConfirm } from '../store.svelte.js';
+  import { createIuran, createKasKeluar, deleteIuran, deleteKasKeluar } from '../api.js';
+  import {
+    appState,
+    formatPrivateRupiah,
+    formatRupiah,
+    MONTHS,
+    normalizeVisibilitasKeuangan,
+    showToast,
+    requestConfirm
+  } from '../store.svelte.js';
 
   let search = $state('');
   let filterJenis = $state('');
   let modalType = $state(null); // 'masuk' | 'keluar' | null
+  let saving = $state(false);
 
   let formMasuk = $state({
     id_warga: 'EXTERNAL',
@@ -11,7 +21,7 @@
     bulan: 'Januari',
     tahun: '2026',
     kategori: 'Iuran Bulanan',
-    jumlah: Number(appState.settings.nominal_iuran || 50000),
+    jumlah: 0,
     tanggal_bayar: new Date().toISOString().slice(0, 10)
   });
 
@@ -22,13 +32,15 @@
     tanggal_keluar: new Date().toISOString().slice(0, 10)
   });
 
-  let totalMasuk = $derived(appState.iuran.reduce((s, i) => s + Number(i.jumlah || 0), 0));
-  let totalKeluar = $derived(appState.kasKeluar.reduce((s, k) => s + Number(k.jumlah || 0), 0));
-  let saldoBersih = $derived(totalMasuk - totalKeluar);
+  let vis = $derived(normalizeVisibilitasKeuangan(appState.settings.visibilitas_keuangan));
+  let totalMasukRaw = $derived(appState.ringkasanKas?.total_pemasukan);
+  let totalKeluarRaw = $derived(appState.ringkasanKas?.total_pengeluaran);
+  let saldoBersihRaw = $derived(appState.ringkasanKas?.saldo_berjalan);
 
   let combinedList = $derived.by(() => {
     const masuk = appState.iuran.map((i) => ({
       id: i.id_iuran,
+      rawId: i.id || i.id_iuran,
       jenis: 'Pemasukan',
       keterangan: `${i.nama_pembayar || i.id_warga} (${i.bulan} ${i.tahun})`,
       kategori: i.kategori || 'Iuran Bulanan',
@@ -37,6 +49,7 @@
     }));
     const keluar = appState.kasKeluar.map((k) => ({
       id: k.id_keluar,
+      rawId: k.id || k.id_keluar,
       jenis: 'Pengeluaran',
       keterangan: k.keperluan,
       kategori: k.kategori || 'Lain-lain',
@@ -47,7 +60,9 @@
       .filter((tx) => {
         const matchJenis = !filterJenis || tx.jenis === filterJenis;
         const q = search.toLowerCase();
-        const matchSearch = tx.keterangan.toLowerCase().includes(q) || tx.kategori.toLowerCase().includes(q);
+        const matchSearch =
+          String(tx.keterangan || '').toLowerCase().includes(q) ||
+          String(tx.kategori || '').toLowerCase().includes(q);
         return matchJenis && matchSearch;
       })
       .sort((a, b) => (b.tanggal || '').localeCompare(a.tanggal || ''));
@@ -58,7 +73,7 @@
       id_warga: 'EXTERNAL',
       nama_pembayar: '',
       bulan: 'Januari',
-      tahun: '2026',
+      tahun: String(new Date().getFullYear()),
       kategori: appState.settings.kategori_pemasukan[0] || 'Iuran Bulanan',
       jumlah: Number(appState.settings.nominal_iuran || 50000),
       tanggal_bayar: new Date().toISOString().slice(0, 10)
@@ -76,32 +91,48 @@
     modalType = 'keluar';
   }
 
-  function simpanMasuk(e) {
+  async function simpanMasuk(e) {
     e.preventDefault();
-    const w = appState.warga.find((x) => x.id_warga === formMasuk.id_warga);
-    appState.iuran.unshift({
-      id_iuran: 'TX-I-' + String(appState.iuran.length + 1).padStart(3, '0'),
-      ...formMasuk,
-      jumlah: Number(formMasuk.jumlah || 0),
-      nama_pembayar: w ? w.nama : formMasuk.nama_pembayar || 'Pihak Luar',
-      petugas: appState.user.username
-    });
-    saveState();
-    modalType = null;
-    showToast(`Pemasukan ${formatRupiah(formMasuk.jumlah)} berhasil dicatat.`, 'success');
+    if (saving) return;
+    saving = true;
+    try {
+      const w = appState.warga.find((x) => x.id_warga === formMasuk.id_warga);
+      const payload = {
+        ...formMasuk,
+        jumlah: Number(formMasuk.jumlah || 0),
+        nama_pembayar: w ? w.nama : formMasuk.nama_pembayar || 'Pihak Luar'
+      };
+      const res = await createIuran(payload);
+      if (res.item) appState.iuran.unshift(res.item);
+      if (res.ringkasanKas) appState.ringkasanKas = res.ringkasanKas;
+      modalType = null;
+      showToast(`Pemasukan ${formatRupiah(payload.jumlah)} berhasil dicatat.`, 'success');
+    } catch (err) {
+      showToast(err?.message || 'Gagal mencatat pemasukan kas.', 'danger');
+    } finally {
+      saving = false;
+    }
   }
 
-  function simpanKeluar(e) {
+  async function simpanKeluar(e) {
     e.preventDefault();
-    appState.kasKeluar.unshift({
-      id_keluar: 'TX-K-' + String(appState.kasKeluar.length + 1).padStart(3, '0'),
-      ...formKeluar,
-      jumlah: Number(formKeluar.jumlah || 0),
-      petugas: appState.user.username
-    });
-    saveState();
-    modalType = null;
-    showToast(`Pengeluaran ${formatRupiah(formKeluar.jumlah)} berhasil dicatat.`, 'success');
+    if (saving) return;
+    saving = true;
+    try {
+      const payload = {
+        ...formKeluar,
+        jumlah: Number(formKeluar.jumlah || 0)
+      };
+      const res = await createKasKeluar(payload);
+      if (res.item) appState.kasKeluar.unshift(res.item);
+      if (res.ringkasanKas) appState.ringkasanKas = res.ringkasanKas;
+      modalType = null;
+      showToast(`Pengeluaran ${formatRupiah(payload.jumlah)} berhasil dicatat.`, 'success');
+    } catch (err) {
+      showToast(err?.message || 'Gagal mencatat pengeluaran kas.', 'danger');
+    } finally {
+      saving = false;
+    }
   }
 
   function hapusTx(tx) {
@@ -110,14 +141,21 @@
       message: `Transaksi ${tx.jenis} "${tx.keterangan}" sebesar ${formatRupiah(tx.jumlah)} akan dihapus dari buku kas.`,
       confirmText: 'Ya, Hapus',
       variant: 'danger',
-      onConfirm: () => {
-        if (tx.jenis === 'Pemasukan') {
-          appState.iuran = appState.iuran.filter((i) => i.id_iuran !== tx.id);
-        } else {
-          appState.kasKeluar = appState.kasKeluar.filter((k) => k.id_keluar !== tx.id);
+      onConfirm: async () => {
+        try {
+          if (tx.jenis === 'Pemasukan') {
+            const res = await deleteIuran(tx.rawId);
+            appState.iuran = appState.iuran.filter((i) => (i.id || i.id_iuran) !== tx.rawId && i.id_iuran !== tx.id);
+            if (res?.ringkasanKas) appState.ringkasanKas = res.ringkasanKas;
+          } else {
+            const res = await deleteKasKeluar(tx.rawId);
+            appState.kasKeluar = appState.kasKeluar.filter((k) => (k.id || k.id_keluar) !== tx.rawId && k.id_keluar !== tx.id);
+            if (res?.ringkasanKas) appState.ringkasanKas = res.ringkasanKas;
+          }
+          showToast('Transaksi berhasil dihapus.', 'warning');
+        } catch (err) {
+          showToast(err?.message || 'Gagal menghapus transaksi kas.', 'danger');
         }
-        saveState();
-        showToast('Transaksi berhasil dihapus.', 'warning');
       }
     });
   }
@@ -137,7 +175,7 @@
     <div class="ap-card p-3 d-flex align-items-center justify-content-between">
       <div>
         <small class="text-ink-muted d-block">Total Pemasukan</small>
-        <div class="fw-bold font-display fs-5 text-success tabular-nums">{formatRupiah(totalMasuk)}</div>
+        <div class="fw-bold font-display fs-5 text-success tabular-nums">{formatPrivateRupiah(totalMasukRaw, vis.pemasukan_iuran)}</div>
       </div>
       <span class="ap-kpi-icon emerald"><i class="fa-solid fa-arrow-down"></i></span>
     </div>
@@ -146,7 +184,7 @@
     <div class="ap-card p-3 d-flex align-items-center justify-content-between">
       <div>
         <small class="text-ink-muted d-block">Total Pengeluaran</small>
-        <div class="fw-bold font-display fs-5 text-danger tabular-nums">{formatRupiah(totalKeluar)}</div>
+        <div class="fw-bold font-display fs-5 text-danger tabular-nums">{formatPrivateRupiah(totalKeluarRaw, vis.kas_keluar)}</div>
       </div>
       <span class="ap-kpi-icon rose"><i class="fa-solid fa-arrow-up-right-from-square"></i></span>
     </div>
@@ -155,7 +193,7 @@
     <div class="ap-card p-3 d-flex align-items-center justify-content-between">
       <div>
         <small class="text-ink-muted d-block">Saldo Kas Bersih</small>
-        <div class="fw-bold font-display fs-5 text-accent tabular-nums">{formatRupiah(saldoBersih)}</div>
+        <div class="fw-bold font-display fs-5 text-accent tabular-nums">{formatPrivateRupiah(saldoBersihRaw, vis.sisa_saldo_kas)}</div>
       </div>
       <span class="ap-kpi-icon accent"><i class="fa-solid fa-scale-balanced"></i></span>
     </div>
@@ -304,8 +342,14 @@
           </div>
         </div>
         <div class="ap-modal-footer">
-          <button type="button" class="btn btn-surface" onclick={() => (modalType = null)}>Batal</button>
-          <button type="submit" class="btn btn-success fw-semibold px-4">Simpan Pemasukan</button>
+          <button type="button" class="btn btn-surface" disabled={saving} onclick={() => (modalType = null)}>Batal</button>
+          <button type="submit" class="btn btn-success fw-semibold px-4" disabled={saving}>
+            {#if saving}
+              <i class="fa-solid fa-spinner fa-spin me-1"></i> Menyimpan...
+            {:else}
+              Simpan Pemasukan
+            {/if}
+          </button>
         </div>
       </form>
     </div>
@@ -357,8 +401,14 @@
           </div>
         </div>
         <div class="ap-modal-footer">
-          <button type="button" class="btn btn-surface" onclick={() => (modalType = null)}>Batal</button>
-          <button type="submit" class="btn btn-danger fw-semibold px-4">Simpan Pengeluaran</button>
+          <button type="button" class="btn btn-surface" disabled={saving} onclick={() => (modalType = null)}>Batal</button>
+          <button type="submit" class="btn btn-danger fw-semibold px-4" disabled={saving}>
+            {#if saving}
+              <i class="fa-solid fa-spinner fa-spin me-1"></i> Menyimpan...
+            {:else}
+              Simpan Pengeluaran
+            {/if}
+          </button>
         </div>
       </form>
     </div>

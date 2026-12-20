@@ -1,5 +1,5 @@
 <script>
-  import { appState, showToast } from '../store.svelte.js';
+  import { appState, logoutSession } from '../store.svelte.js';
 
   let pendingLayananCount = $derived(
     appState.pengaduanSaran.filter((a) => a.status !== 'Selesai').length +
@@ -38,10 +38,8 @@
     appState.mobileSidebarOpen = false;
   }
 
-  function handleLogout() {
-    appState.isLoggedIn = false;
-    appState.mobileSidebarOpen = false;
-    showToast('Anda telah keluar dari panel pengurus.', 'info');
+  async function handleLogout() {
+    await logoutSession();
   }
 </script>
 
@@ -103,11 +101,11 @@
   <div class="ap-sidebar-footer">
     <div class="ap-user-card mb-2">
       <div class="ap-avatar">
-        {appState.user.fullname.slice(0, 1).toUpperCase()}
+        {(appState.user?.fullname || 'P').slice(0, 1).toUpperCase()}
       </div>
       <div class="min-w-0 flex-grow-1 lh-sm">
-        <div class="fw-semibold small text-ink text-truncate">{appState.user.fullname}</div>
-        <div class="text-ink-muted" style="font-size: 0.72rem;">{appState.user.role} • Aktif</div>
+        <div class="fw-semibold small text-ink text-truncate">{appState.user?.fullname || 'Pengurus'}</div>
+        <div class="text-ink-muted" style="font-size: 0.72rem;">{appState.user?.role || 'Admin'} • Aktif</div>
       </div>
       <button
         type="button"
