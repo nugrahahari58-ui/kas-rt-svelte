@@ -1,4 +1,5 @@
 <script>
+  import { goto } from '$app/navigation';
   import {
     appState,
     uiState,
@@ -48,10 +49,10 @@
   });
 
   function jumpToPage(id) {
-    appState.activePage = id;
     appState.mobileSidebarOpen = false;
     uiState.showCommandPalette = false;
     cmdQuery = '';
+    goto(`/${id}`);
   }
 
   function confirmProceed() {

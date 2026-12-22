@@ -1,17 +1,10 @@
 <script>
-  import { appState, uiState, toggleTheme, initApp } from './lib/store.svelte.js';
-  import LandingPage from './lib/components/LandingPage.svelte';
-  import LoginModal from './lib/components/LoginModal.svelte';
-  import Sidebar from './lib/components/Sidebar.svelte';
-  import Dashboard from './lib/components/Dashboard.svelte';
-  import WargaPage from './lib/components/WargaPage.svelte';
-  import ArusKasPage from './lib/components/ArusKasPage.svelte';
-  import CeklistIuranPage from './lib/components/CeklistIuranPage.svelte';
-  import AsetPage from './lib/components/AsetPage.svelte';
-  import LayananWargaPage from './lib/components/LayananWargaPage.svelte';
-  import UmkmPage from './lib/components/UmkmPage.svelte';
-  import SettingsPage from './lib/components/SettingsPage.svelte';
-  import UiFeedback from './lib/components/UiFeedback.svelte';
+  import { goto } from '$app/navigation';
+  import { page } from '$app/state';
+  import { appState, uiState, toggleTheme, initApp } from '$lib/store.svelte.js';
+  import Sidebar from '$lib/components/Sidebar.svelte';
+
+  let { children } = $props();
 
   const pageMeta = {
     dashboard: { title: 'Dashboard', sub: 'Ringkasan keuangan & aktivitas lingkungan' },
@@ -24,22 +17,21 @@
     settings: { title: 'Pengaturan Sistem', sub: 'Konfigurasi identitas RT, tarif iuran & portal' }
   };
 
-  let currentMeta = $derived(pageMeta[appState.activePage] || pageMeta.dashboard);
+  let currentSlug = $derived(page.url.pathname.replace(/^\/+/, '').split('/')[0] || 'dashboard');
+  let currentMeta = $derived(pageMeta[currentSlug] || pageMeta.dashboard);
   let pendingLayananCount = $derived(
     appState.pengaduanSaran.filter((a) => a.status !== 'Selesai').length +
       appState.permohonanSurat.filter((s) => s.status !== 'Selesai').length
   );
 
-  let bootInitialized = false;
   $effect(() => {
-    if (!bootInitialized) {
-      bootInitialized = true;
-      initApp();
+    if (!appState.loading && !appState.isLoggedIn) {
+      goto('/', { replaceState: true });
     }
   });
 </script>
 
-{#if appState.loading}
+{#if appState.loading || !appState.isLoggedIn}
   <div class="d-flex flex-column align-items-center justify-content-center min-vh-100 p-4 text-center">
     <div class="ap-brand-mark mb-3" style="width: 52px; height: 52px; font-size: 1.25rem;">
       <i class="fa-solid fa-spinner fa-spin"></i>
@@ -47,22 +39,6 @@
     <h6 class="fw-bold font-display text-ink mb-1">Menghubungkan ke Database...</h6>
     <small class="text-ink-muted">Memuat data langsung dari server PostgreSQL</small>
   </div>
-{:else if !appState.isLoggedIn}
-  {#if appState.dbError}
-    <div class="bg-danger text-white py-2 px-3 small">
-      <div class="container d-flex flex-wrap align-items-center justify-content-between gap-2">
-        <div class="d-flex align-items-center gap-2">
-          <i class="fa-solid fa-triangle-exclamation"></i>
-          <span><strong>Koneksi Database Terputus:</strong> {appState.dbError}</span>
-        </div>
-        <button type="button" class="btn btn-light btn-sm fw-semibold px-3" onclick={() => initApp()}>
-          <i class="fa-solid fa-rotate-right me-1"></i> Coba Lagi
-        </button>
-      </div>
-    </div>
-  {/if}
-  <LandingPage />
-  <LoginModal />
 {:else}
   <Sidebar />
   <div class="ap-main">
@@ -113,7 +89,7 @@
           title={pendingLayananCount > 0
             ? `${pendingLayananCount} layanan menunggu tindak lanjut`
             : 'Semua layanan selesai'}
-          onclick={() => (appState.activePage = 'layanan-warga')}
+          onclick={() => goto('/layanan-warga')}
         >
           <i class="fa-regular fa-bell"></i>
           {#if pendingLayananCount > 0}
@@ -164,25 +140,7 @@
           </button>
         </div>
       {/if}
-      {#if appState.activePage === 'dashboard'}
-        <Dashboard />
-      {:else if appState.activePage === 'warga'}
-        <WargaPage />
-      {:else if appState.activePage === 'arus-kas'}
-        <ArusKasPage />
-      {:else if appState.activePage === 'ceklist-iuran'}
-        <CeklistIuranPage />
-      {:else if appState.activePage === 'aset'}
-        <AsetPage />
-      {:else if appState.activePage === 'layanan-warga'}
-        <LayananWargaPage />
-      {:else if appState.activePage === 'umkm'}
-        <UmkmPage />
-      {:else if appState.activePage === 'settings'}
-        <SettingsPage />
-      {/if}
+      {@render children()}
     </main>
   </div>
 {/if}
-
-<UiFeedback />

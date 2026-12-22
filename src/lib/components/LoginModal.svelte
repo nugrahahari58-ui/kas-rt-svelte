@@ -1,4 +1,5 @@
 <script>
+  import { goto } from '$app/navigation';
   import { login, setAuthToken } from '../api.js';
   import { appState, refreshAdminData, showToast } from '../store.svelte.js';
 
@@ -22,6 +23,7 @@
       appState.showLoginModal = false;
       password = '';
       showToast(`Selamat datang kembali, ${res.user.fullname}!`, 'success');
+      await goto('/dashboard');
     } catch (err) {
       errorMsg = err?.message || 'Username atau password salah.';
     } finally {

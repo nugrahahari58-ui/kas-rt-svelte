@@ -1,13 +1,15 @@
 # Sistem Informasi & Keuangan RT/RW (`kas-rt-svelte`)
 
-Aplikasi **Sistem Informasi & Keuangan RT/RW (KAS RT)** berbasis **Svelte 5 + Vite**, **Node.js Express REST API**, dan **PostgreSQL (DB-First)** dengan antarmuka **Hybrid Able Pro + Notus** (Light/Dark Mode, Theme Customizer 5 warna aksen, `Ctrl + K` Quick Search, grafik arus kas SVG, Toast & Confirm Dialog, **Master Tarif Iuran** berbasis rentang tanggal, serta **Kontrol Privasi & Visibilitas Keuangan khusus Super Admin** via `PATCH /api/settings/visibilitas-keuangan`).
+Aplikasi **Sistem Informasi & Keuangan RT/RW (KAS RT)** berbasis **SvelteKit 2 + Svelte 5 (`@sveltejs/adapter-node`)**, **Node.js Express REST API**, dan **PostgreSQL (DB-First)** dengan antarmuka **Hybrid Able Pro + Notus** (Light/Dark Mode, Theme Customizer 5 warna aksen, `Ctrl + K` Quick Search, grafik arus kas SVG, Toast & Confirm Dialog, **Master Tarif Iuran** berbasis rentang tanggal, serta **Kontrol Privasi & Visibilitas Keuangan khusus Super Admin** via `PATCH /api/settings/visibilitas-keuangan`).
 
 ---
 
 ## Arsitektur
 - **Database (`database/`):** PostgreSQL 14+ DB-First (23 tabel, 2 analytical views, fungsi `fn_get_nominal_iuran()` & `fn_ceklist_bayar_iuran()`). Lihat detail di [database/README.md](database/README.md).
 - **Backend REST API (`backend/`):** Node.js ESM + Express + `pg` (`node-postgres` parameterized SQL) + JWT Auth (`bcryptjs`).
-- **Frontend (`src/`):** Svelte 5 + Vite dengan proxy `/api` ke `http://localhost:3001` — 100% live dari PostgreSQL tanpa data statis/`localStorage` bisnis.
+- **Frontend (`src/`):** **SvelteKit 2 + Svelte 5** (ESM JS, file-based routing di `src/routes/`, `@sveltejs/adapter-node`) dengan dev proxy `/api` ke `http://localhost:3001` serta dukungan env opsional `PUBLIC_API_BASE_URL` untuk produksi — 100% live dari PostgreSQL tanpa data statis/`localStorage` bisnis.
+  - Route publik: `/` (Landing Page + Portal Layanan Warga, SSR-safe).
+  - Route panel pengurus (`(admin)/`, CSR + auth guard): `/dashboard`, `/warga`, `/arus-kas`, `/ceklist-iuran`, `/aset`, `/layanan-warga`, `/umkm`, `/settings`.
 
 ---
 
@@ -42,7 +44,7 @@ Buka **2 terminal PowerShell**:
   ```powershell
   npm run dev:api
   ```
-- **Terminal 2 (Frontend Vite — port `5173`):**
+- **Terminal 2 (Frontend SvelteKit — port `5173`):**
   ```powershell
   npm run dev
   ```
@@ -51,8 +53,12 @@ Buka browser ke `http://localhost:5173`. Login pengurus menggunakan username `ad
 
 ---
 
-## Build Produksi Frontend
+## Build & Jalankan Produksi (Node Adapter)
 ```powershell
 npm run build
+# Preview lokal (Vite)
 npm run preview
+# Atau jalankan server produksi Node.js (adapter-node)
+node build/index.js
 ```
+> **Catatan Produksi:** Jika frontend SvelteKit berjalan di origin berbeda dari backend Express, set environment variable `PUBLIC_API_BASE_URL` (mis. `https://api.rt-anda.id`) saat menjalankan `node build/index.js`. Jika memakai reverse proxy (Nginx/Caddy/Cloudflare) yang meneruskan `/api/*` ke backend `:3001`, biarkan `PUBLIC_API_BASE_URL` kosong.

@@ -1,3 +1,4 @@
+import { browser } from '$app/environment';
 import {
   clearAuthToken,
   fetchAdminBootstrap,
@@ -37,6 +38,7 @@ export function normalizeVisibilitasKeuangan(raw) {
 }
 
 function loadThemePrefs() {
+  if (!browser) return { theme: 'light', accent: 'royal' };
   try {
     const raw = localStorage.getItem(THEME_STORAGE_KEY);
     if (raw) {
@@ -53,7 +55,7 @@ function loadThemePrefs() {
 }
 
 function applyThemeToDom(theme, accent) {
-  if (typeof document === 'undefined') return;
+  if (!browser || typeof document === 'undefined') return;
   const root = document.documentElement;
   root.dataset.theme = theme;
   root.dataset.accent = accent;
@@ -61,6 +63,7 @@ function applyThemeToDom(theme, accent) {
 }
 
 function persistThemePrefs(theme, accent) {
+  if (!browser) return;
   try {
     localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({ theme, accent }));
   } catch (e) {
@@ -77,7 +80,6 @@ export const appState = $state({
   isLoggedIn: false,
   showLoginModal: false,
   mobileSidebarOpen: false,
-  activePage: 'dashboard',
   user: null,
   settings: {
     rt_name: '',
@@ -240,7 +242,6 @@ export async function logoutSession(silent = false) {
   appState.user = null;
   appState.ceklistTanpaKas = [];
   appState.mobileSidebarOpen = false;
-  appState.activePage = 'dashboard';
   uiState.showCommandPalette = false;
   try {
     await refreshPublicData();

@@ -1,4 +1,12 @@
+import { browser } from '$app/environment';
+import { env } from '$env/dynamic/public';
+
 const AUTH_TOKEN_KEY = 'kas_rt_auth_token';
+
+function getApiBase() {
+  const base = (env.PUBLIC_API_BASE_URL || '').replace(/\/$/, '');
+  return `${base}/api`;
+}
 
 let unauthorizedHandler = null;
 
@@ -7,6 +15,7 @@ export function setUnauthorizedHandler(fn) {
 }
 
 export function getAuthToken() {
+  if (!browser) return null;
   try {
     return localStorage.getItem(AUTH_TOKEN_KEY);
   } catch {
@@ -15,6 +24,7 @@ export function getAuthToken() {
 }
 
 export function setAuthToken(token) {
+  if (!browser) return;
   try {
     if (token) {
       localStorage.setItem(AUTH_TOKEN_KEY, token);
@@ -27,6 +37,7 @@ export function setAuthToken(token) {
 }
 
 export function clearAuthToken() {
+  if (!browser) return;
   try {
     localStorage.removeItem(AUTH_TOKEN_KEY);
   } catch (e) {
@@ -50,7 +61,7 @@ export async function apiRequest(path, { method = 'GET', body = undefined, auth 
 
   let response;
   try {
-    response = await fetch(`/api${path}`, {
+    response = await fetch(`${getApiBase()}${path}`, {
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined

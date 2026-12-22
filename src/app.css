@@ -603,6 +603,7 @@ h6,
   transition: all 0.16s ease;
   margin-bottom: 2px;
   text-align: left;
+  text-decoration: none;
 }
 
 .ap-nav-item-left {

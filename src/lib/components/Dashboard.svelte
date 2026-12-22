@@ -1,4 +1,5 @@
 <script>
+  import { goto } from '$app/navigation';
   import { updateVisibilitasKeuangan } from '../api.js';
   import {
     appState,
@@ -221,7 +222,7 @@
       <button
         type="button"
         class="btn bg-white text-dark fw-semibold px-3 py-2 rounded-3 shadow-sm"
-        onclick={() => (appState.activePage = 'arus-kas')}
+        onclick={() => goto('/arus-kas')}
       >
         <i class="fa-solid fa-plus-circle text-accent me-1"></i> Catat Iuran
       </button>
@@ -229,7 +230,7 @@
         type="button"
         class="btn fw-semibold px-3 py-2 rounded-3 text-white"
         style="background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.28);"
-        onclick={() => (appState.activePage = 'ceklist-iuran')}
+        onclick={() => goto('/ceklist-iuran')}
       >
         <i class="fa-solid fa-square-check me-1"></i> Ceklist Bulanan
       </button>
@@ -593,7 +594,7 @@
         <button
           type="button"
           class="btn btn-soft-accent w-100 py-2"
-          onclick={() => (appState.activePage = 'ceklist-iuran')}
+          onclick={() => goto('/ceklist-iuran')}
         >
           Buka Ceklist Iuran <i class="fa-solid fa-arrow-right ms-1"></i>
         </button>
@@ -614,7 +615,7 @@
           </div>
           <small class="text-ink-muted">Menampilkan 5 warga terbaru</small>
         </div>
-        <button type="button" class="btn btn-soft-accent btn-sm px-3" onclick={() => (appState.activePage = 'warga')}>
+        <button type="button" class="btn btn-soft-accent btn-sm px-3" onclick={() => goto('/warga')}>
           Detail Warga
         </button>
       </div>
@@ -668,7 +669,7 @@
         <button
           type="button"
           class="btn btn-soft-accent btn-sm px-3"
-          onclick={() => (appState.activePage = 'layanan-warga')}
+          onclick={() => goto('/layanan-warga')}
         >
           Kelola
         </button>

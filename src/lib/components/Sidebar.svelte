@@ -1,4 +1,6 @@
 <script>
+  import { goto } from '$app/navigation';
+  import { page } from '$app/state';
   import { appState, logoutSession } from '../store.svelte.js';
 
   let pendingLayananCount = $derived(
@@ -33,13 +35,9 @@
     }
   ];
 
-  function selectPage(id) {
-    appState.activePage = id;
-    appState.mobileSidebarOpen = false;
-  }
-
   async function handleLogout() {
     await logoutSession();
+    await goto('/');
   }
 </script>
 
@@ -78,11 +76,11 @@
     {#each navGroups as group (group.label)}
       <div class="ap-nav-group-label">{group.label}</div>
       {#each group.items as menu (menu.id)}
-        <button
-          type="button"
+        <a
+          href="/{menu.id}"
           class="ap-nav-item"
-          class:active={appState.activePage === menu.id}
-          onclick={() => selectPage(menu.id)}
+          class:active={page.url.pathname === `/${menu.id}`}
+          onclick={() => (appState.mobileSidebarOpen = false)}
         >
           <span class="ap-nav-item-left">
             <i class="fa-solid {menu.icon}"></i>
@@ -93,7 +91,7 @@
               {pendingLayananCount}
             </span>
           {/if}
-        </button>
+        </a>
       {/each}
     {/each}
   </nav>
