@@ -1,12 +1,22 @@
 <script>
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { appState, logoutSession } from '../store.svelte.js';
+  import { appState, isSuperAdmin, logoutSession } from '../store.svelte.js';
 
   let pendingLayananCount = $derived(
     appState.pengaduanSaran.filter((a) => a.status !== 'Selesai').length +
       appState.permohonanSurat.filter((s) => s.status !== 'Selesai').length
   );
+
+  let superAdmin = $derived(isSuperAdmin());
+  let isSettingsRoute = $derived(page.url.pathname.startsWith('/settings'));
+  let settingMenuOpen = $state(false);
+
+  $effect(() => {
+    if (isSettingsRoute) {
+      settingMenuOpen = true;
+    }
+  });
 
   const navGroups = [
     {
@@ -28,11 +38,12 @@
         { id: 'layanan-warga', label: 'Layanan Warga', icon: 'fa-handshake-angle', showBadge: true },
         { id: 'umkm', label: 'Daftar UMKM', icon: 'fa-store' }
       ]
-    },
-    {
-      label: 'SISTEM',
-      items: [{ id: 'settings', label: 'Pengaturan', icon: 'fa-sliders' }]
     }
+  ];
+
+  const settingSubItems = [
+    { href: '/settings', label: 'Pengaturan Umum', icon: 'fa-sliders' },
+    { href: '/settings/ui', label: 'Setting UI', icon: 'fa-display' }
   ];
 
   async function handleLogout() {
@@ -94,6 +105,52 @@
         </a>
       {/each}
     {/each}
+
+    <div class="ap-nav-group-label">SISTEM</div>
+    {#if superAdmin}
+      <button
+        type="button"
+        class="ap-nav-item ap-nav-parent"
+        class:active-parent={isSettingsRoute}
+        aria-expanded={settingMenuOpen}
+        aria-controls="sidebar-setting-submenu"
+        onclick={() => (settingMenuOpen = !settingMenuOpen)}
+      >
+        <span class="ap-nav-item-left">
+          <i class="fa-solid fa-gear"></i>
+          <span>Setting</span>
+        </span>
+        <i class="fa-solid fa-chevron-down ap-nav-chevron" class:open={settingMenuOpen}></i>
+      </button>
+
+      {#if settingMenuOpen}
+        <div id="sidebar-setting-submenu" class="ap-nav-submenu" role="group" aria-label="Submenu Setting">
+          {#each settingSubItems as sub (sub.href)}
+            <a
+              href={sub.href}
+              class="ap-nav-subitem"
+              class:active={page.url.pathname === sub.href}
+              onclick={() => (appState.mobileSidebarOpen = false)}
+            >
+              <i class="fa-solid {sub.icon}"></i>
+              <span>{sub.label}</span>
+            </a>
+          {/each}
+        </div>
+      {/if}
+    {:else}
+      <a
+        href="/settings"
+        class="ap-nav-item"
+        class:active={page.url.pathname === '/settings'}
+        onclick={() => (appState.mobileSidebarOpen = false)}
+      >
+        <span class="ap-nav-item-left">
+          <i class="fa-solid fa-sliders"></i>
+          <span>Pengaturan</span>
+        </span>
+      </a>
+    {/if}
   </nav>
 
   <div class="ap-sidebar-footer">

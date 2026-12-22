@@ -36,6 +36,7 @@
   let totalKK = $derived(Number(appState.statsWarga?.kepala_keluarga || 0));
 
   let vis = $derived(normalizeVisibilitasKeuangan(appState.settings.visibilitas_keuangan));
+  let showCardArusKas = $derived(appState.settings?.setting_ui?.visible_card_arus_kas !== false);
 
   let totalPemasukanRaw = $derived(appState.ringkasanKas?.total_pemasukan);
   let totalPengeluaranRaw = $derived(appState.ringkasanKas?.total_pengeluaran);
@@ -159,7 +160,9 @@
 
     <div class="d-flex align-items-center gap-1 gap-sm-2 flex-shrink-0">
       <a href="#section-info" class="btn btn-surface btn-sm d-none d-lg-inline-flex">Informasi</a>
-      <a href="#section-transparansi" class="btn btn-surface btn-sm d-none d-md-inline-flex">Transparansi Kas</a>
+      <a href="#section-transparansi" class="btn btn-surface btn-sm d-none d-md-inline-flex">
+        {showCardArusKas ? 'Transparansi Kas' : 'Inventaris Aset'}
+      </a>
       <a href="#section-umkm" class="btn btn-surface btn-sm d-none d-md-inline-flex">UMKM Warga</a>
 
       <button
@@ -202,7 +205,10 @@
           <i class="fa-solid fa-chevron-right small text-ink-muted"></i>
         </a>
         <a href="#section-transparansi" class="landing-mobile-link" onclick={() => (mobileNavOpen = false)}>
-          <span><i class="fa-solid fa-wallet text-accent me-2"></i>Transparansi Kas &amp; Aset</span>
+          <span>
+            <i class="fa-solid {showCardArusKas ? 'fa-wallet' : 'fa-boxes-stacked'} text-accent me-2"></i>
+            {showCardArusKas ? 'Transparansi Kas & Aset' : 'Inventaris Aset RT/RW'}
+          </span>
           <i class="fa-solid fa-chevron-right small text-ink-muted"></i>
         </a>
         <a href="#section-umkm" class="landing-mobile-link" onclick={() => (mobileNavOpen = false)}>
@@ -225,7 +231,7 @@
 
   <div class="container position-relative">
     <div class="row align-items-center g-4">
-      <div class="col-12 col-lg-8">
+      <div class={showCardArusKas ? 'col-12 col-lg-8' : 'col-12 col-lg-9'}>
         <span
           class="landing-hero-badge d-inline-flex align-items-center gap-2 px-3 py-1 rounded-pill mb-3 small fw-semibold"
           style="background: rgba(255,255,255,0.16); backdrop-filter: blur(6px);"
@@ -238,60 +244,79 @@
           {appState.settings.hero_subtitle}
         </p>
         <div class="d-flex flex-wrap gap-2 landing-hero-actions">
-          <a href="#section-transparansi" class="btn bg-white text-dark fw-bold px-4 py-2 rounded-3 shadow-sm">
-            <i class="fa-solid fa-wallet text-accent me-2"></i>Lihat Transparansi Kas
-          </a>
-          <button
-            type="button"
-            class="btn fw-semibold px-4 py-2 rounded-3 text-white"
-            style="background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.32);"
-            onclick={() => openPublicModal('surat')}
-          >
-            <i class="fa-solid fa-file-signature me-2"></i>Ajukan Surat
-          </button>
+          {#if showCardArusKas}
+            <a href="#section-transparansi" class="btn bg-white text-dark fw-bold px-4 py-2 rounded-3 shadow-sm">
+              <i class="fa-solid fa-wallet text-accent me-2"></i>Lihat Transparansi Kas
+            </a>
+            <button
+              type="button"
+              class="btn fw-semibold px-4 py-2 rounded-3 text-white"
+              style="background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.32);"
+              onclick={() => openPublicModal('surat')}
+            >
+              <i class="fa-solid fa-file-signature me-2"></i>Ajukan Surat
+            </button>
+          {:else}
+            <button
+              type="button"
+              class="btn bg-white text-dark fw-bold px-4 py-2 rounded-3 shadow-sm"
+              onclick={() => openPublicModal('surat')}
+            >
+              <i class="fa-solid fa-file-signature text-accent me-2"></i>Ajukan Surat
+            </button>
+            <a
+              href="#section-transparansi"
+              class="btn fw-semibold px-4 py-2 rounded-3 text-white"
+              style="background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.32);"
+            >
+              <i class="fa-solid fa-boxes-stacked me-2"></i>Lihat Inventaris Aset
+            </a>
+          {/if}
         </div>
       </div>
 
-      <!-- Compact Mobile/Tablet Saldo Kas Summary -->
-      <div class="col-12 d-lg-none">
-        <div
-          class="p-3 rounded-4"
-          style="background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.22); backdrop-filter: blur(10px);"
-        >
-          <div class="d-flex justify-content-between align-items-baseline gap-2 mb-2">
-            <span class="small opacity-75">Saldo Kas Terbuka</span>
-            <span class="fs-5 fw-bold font-display tabular-nums">{formatPrivateRupiah(totalSaldoRaw, vis.sisa_saldo_kas)}</span>
+      {#if showCardArusKas}
+        <!-- Compact Mobile/Tablet Saldo Kas Summary -->
+        <div class="col-12 d-lg-none">
+          <div
+            class="p-3 rounded-4"
+            style="background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.22); backdrop-filter: blur(10px);"
+          >
+            <div class="d-flex justify-content-between align-items-baseline gap-2 mb-2">
+              <span class="small opacity-75">Saldo Kas Terbuka</span>
+              <span class="fs-5 fw-bold font-display tabular-nums">{formatPrivateRupiah(totalSaldoRaw, vis.sisa_saldo_kas)}</span>
+            </div>
+            <div class="row g-2 border-top pt-2 small opacity-90" style="border-color: rgba(255,255,255,0.2) !important;">
+              <div class="col-6">
+                <div class="opacity-75" style="font-size: 0.72rem;">Pemasukan</div>
+                <strong class="tabular-nums">{formatPrivateRupiah(totalPemasukanRaw, vis.pemasukan_iuran)}</strong>
+              </div>
+              <div class="col-6 text-end">
+                <div class="opacity-75" style="font-size: 0.72rem;">Pengeluaran</div>
+                <strong class="tabular-nums">{formatPrivateRupiah(totalPengeluaranRaw, vis.kas_keluar)}</strong>
+              </div>
+            </div>
           </div>
-          <div class="row g-2 border-top pt-2 small opacity-90" style="border-color: rgba(255,255,255,0.2) !important;">
-            <div class="col-6">
-              <div class="opacity-75" style="font-size: 0.72rem;">Pemasukan</div>
+        </div>
+
+        <div class="col-12 col-lg-4 d-none d-lg-block">
+          <div
+            class="p-4 rounded-4"
+            style="background: rgba(255,255,255,0.13); border: 1px solid rgba(255,255,255,0.22); backdrop-filter: blur(10px);"
+          >
+            <div class="small opacity-75 mb-1">Saldo Kas Terbuka</div>
+            <div class="fs-2 fw-bold font-display tabular-nums mb-3">{formatPrivateRupiah(totalSaldoRaw, vis.sisa_saldo_kas)}</div>
+            <div class="d-flex justify-content-between small opacity-90 border-top pt-2" style="border-color: rgba(255,255,255,0.2) !important;">
+              <span>Pemasukan</span>
               <strong class="tabular-nums">{formatPrivateRupiah(totalPemasukanRaw, vis.pemasukan_iuran)}</strong>
             </div>
-            <div class="col-6 text-end">
-              <div class="opacity-75" style="font-size: 0.72rem;">Pengeluaran</div>
+            <div class="d-flex justify-content-between small opacity-90 pt-1">
+              <span>Pengeluaran</span>
               <strong class="tabular-nums">{formatPrivateRupiah(totalPengeluaranRaw, vis.kas_keluar)}</strong>
             </div>
           </div>
         </div>
-      </div>
-
-      <div class="col-12 col-lg-4 d-none d-lg-block">
-        <div
-          class="p-4 rounded-4"
-          style="background: rgba(255,255,255,0.13); border: 1px solid rgba(255,255,255,0.22); backdrop-filter: blur(10px);"
-        >
-          <div class="small opacity-75 mb-1">Saldo Kas Terbuka</div>
-          <div class="fs-2 fw-bold font-display tabular-nums mb-3">{formatPrivateRupiah(totalSaldoRaw, vis.sisa_saldo_kas)}</div>
-          <div class="d-flex justify-content-between small opacity-90 border-top pt-2" style="border-color: rgba(255,255,255,0.2) !important;">
-            <span>Pemasukan</span>
-            <strong class="tabular-nums">{formatPrivateRupiah(totalPemasukanRaw, vis.pemasukan_iuran)}</strong>
-          </div>
-          <div class="d-flex justify-content-between small opacity-90 pt-1">
-            <span>Pengeluaran</span>
-            <strong class="tabular-nums">{formatPrivateRupiah(totalPengeluaranRaw, vis.kas_keluar)}</strong>
-          </div>
-        </div>
-      </div>
+      {/if}
     </div>
   </div>
 </section>
@@ -449,71 +474,81 @@
   <!-- Transparansi Keuangan & Inventaris Aset -->
   <section id="section-transparansi" class="mb-5">
     <div class="text-center mb-4">
-      <span class="ap-badge ap-badge-accent mb-2">Transparansi Publik</span>
-      <h3 class="fw-bold font-display text-ink mb-1">Keuangan & Inventaris Aset RT/RW</h3>
-      <p class="text-ink-secondary small mb-0">Laporan keterbukaan dana kas dan status perlengkapan warga secara langsung.</p>
+      <span class="ap-badge ap-badge-accent mb-2">
+        {showCardArusKas ? 'Transparansi Publik' : 'Inventaris Publik'}
+      </span>
+      <h3 class="fw-bold font-display text-ink mb-1">
+        {showCardArusKas ? 'Keuangan & Inventaris Aset RT/RW' : 'Inventaris Aset RT/RW'}
+      </h3>
+      <p class="text-ink-secondary small mb-0">
+        {showCardArusKas
+          ? 'Laporan keterbukaan dana kas dan status perlengkapan warga secara langsung.'
+          : 'Informasi ketersediaan dan status perlengkapan warga secara langsung.'}
+      </p>
     </div>
 
     <div class="row g-4">
-      <div class="col-12 col-lg-6">
-        <div class="ap-card p-4 h-100">
-          <div class="d-flex justify-content-between align-items-center mb-3">
-            <h6 class="fw-bold font-display text-ink mb-0">
-              <i class="fa-solid fa-coins text-accent me-2"></i>Arus Keuangan Kas RT
-            </h6>
-            <span class="ap-badge ap-badge-success">Terverifikasi</span>
-          </div>
+      {#if showCardArusKas}
+        <div class="col-12 col-lg-6">
+          <div class="ap-card p-4 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+              <h6 class="fw-bold font-display text-ink mb-0">
+                <i class="fa-solid fa-coins text-accent me-2"></i>Arus Keuangan Kas RT
+              </h6>
+              <span class="ap-badge ap-badge-success">Terverifikasi</span>
+            </div>
 
-          <div class="ap-well p-4 text-center mb-3" style="border-left: 4px solid var(--accent);">
-            <span class="text-ink-muted small fw-semibold d-block mb-1">Total Saldo Kas RT/RW</span>
-            <span class="fw-bold font-display text-accent fs-1 landing-saldo-amount tabular-nums">{formatPrivateRupiah(totalSaldoRaw, vis.sisa_saldo_kas)}</span>
-          </div>
+            <div class="ap-well p-4 text-center mb-3" style="border-left: 4px solid var(--accent);">
+              <span class="text-ink-muted small fw-semibold d-block mb-1">Total Saldo Kas RT/RW</span>
+              <span class="fw-bold font-display text-accent fs-1 landing-saldo-amount tabular-nums">{formatPrivateRupiah(totalSaldoRaw, vis.sisa_saldo_kas)}</span>
+            </div>
 
-          <div class="row g-3 mb-3">
-            <div class="col-12 col-sm-6">
-              <div class="ap-well p-3">
-                <small class="text-ink-muted d-block">Total Pemasukan</small>
-                <span class="fw-bold font-display text-success fs-5 tabular-nums">{formatPrivateRupiah(totalPemasukanRaw, vis.pemasukan_iuran)}</span>
+            <div class="row g-3 mb-3">
+              <div class="col-12 col-sm-6">
+                <div class="ap-well p-3">
+                  <small class="text-ink-muted d-block">Total Pemasukan</small>
+                  <span class="fw-bold font-display text-success fs-5 tabular-nums">{formatPrivateRupiah(totalPemasukanRaw, vis.pemasukan_iuran)}</span>
+                </div>
+              </div>
+              <div class="col-12 col-sm-6">
+                <div class="ap-well p-3">
+                  <small class="text-ink-muted d-block">Total Pengeluaran</small>
+                  <span class="fw-bold font-display text-danger fs-5 tabular-nums">{formatPrivateRupiah(totalPengeluaranRaw, vis.kas_keluar)}</span>
+                </div>
               </div>
             </div>
-            <div class="col-12 col-sm-6">
-              <div class="ap-well p-3">
-                <small class="text-ink-muted d-block">Total Pengeluaran</small>
-                <span class="fw-bold font-display text-danger fs-5 tabular-nums">{formatPrivateRupiah(totalPengeluaranRaw, vis.kas_keluar)}</span>
-              </div>
-            </div>
-          </div>
 
-          <!-- SVG Cashflow Summary Bar -->
-          <div class="mb-3">
-            <div class="d-flex justify-content-between small text-ink-muted mb-1 tabular-nums">
-              <span>Rasio Masuk ({rasioMasuk}%)</span>
-              <span>Keluar ({100 - rasioMasuk}%)</span>
-            </div>
-            <svg viewBox="0 0 400 10" class="w-100 rounded-pill overflow-hidden" style="height: 10px;" role="img" aria-label="Rasio Pemasukan dan Pengeluaran">
-              <rect x="0" y="0" width="400" height="10" fill="var(--rose-soft)" />
-              <rect x="0" y="0" width={Math.round((rasioMasuk / 100) * 400)} height="10" fill="var(--emerald)" />
-            </svg>
-          </div>
-
-          <div class="small fw-semibold text-ink mb-2">Pengeluaran Terakhir:</div>
-          {#each appState.kasKeluar.slice(0, 3) as k (k.id_keluar)}
-            <div class="d-flex justify-content-between align-items-center py-2 border-bottom small" style="border-color: var(--border-subtle) !important;">
-              <div class="min-w-0 pe-2">
-                <div class="text-ink fw-medium text-truncate">{k.keperluan}</div>
-                <small class="text-ink-muted tabular-nums" style="font-size: 0.72rem;">{k.tanggal_keluar} • {k.kategori}</small>
+            <!-- SVG Cashflow Summary Bar -->
+            <div class="mb-3">
+              <div class="d-flex justify-content-between small text-ink-muted mb-1 tabular-nums">
+                <span>Rasio Masuk ({rasioMasuk}%)</span>
+                <span>Keluar ({100 - rasioMasuk}%)</span>
               </div>
-              <span class="text-danger fw-bold tabular-nums text-nowrap">
-                {vis.kas_keluar ? `-${formatPrivateRupiah(k.jumlah, true)}` : formatPrivateRupiah(k.jumlah, false)}
-              </span>
+              <svg viewBox="0 0 400 10" class="w-100 rounded-pill overflow-hidden" style="height: 10px;" role="img" aria-label="Rasio Pemasukan dan Pengeluaran">
+                <rect x="0" y="0" width="400" height="10" fill="var(--rose-soft)" />
+                <rect x="0" y="0" width={Math.round((rasioMasuk / 100) * 400)} height="10" fill="var(--emerald)" />
+              </svg>
             </div>
-          {:else}
-            <div class="text-ink-muted small">Belum ada catatan pengeluaran.</div>
-          {/each}
+
+            <div class="small fw-semibold text-ink mb-2">Pengeluaran Terakhir:</div>
+            {#each appState.kasKeluar.slice(0, 3) as k (k.id_keluar)}
+              <div class="d-flex justify-content-between align-items-center py-2 border-bottom small" style="border-color: var(--border-subtle) !important;">
+                <div class="min-w-0 pe-2">
+                  <div class="text-ink fw-medium text-truncate">{k.keperluan}</div>
+                  <small class="text-ink-muted tabular-nums" style="font-size: 0.72rem;">{k.tanggal_keluar} • {k.kategori}</small>
+                </div>
+                <span class="text-danger fw-bold tabular-nums text-nowrap">
+                  {vis.kas_keluar ? `-${formatPrivateRupiah(k.jumlah, true)}` : formatPrivateRupiah(k.jumlah, false)}
+                </span>
+              </div>
+            {:else}
+              <div class="text-ink-muted small">Belum ada catatan pengeluaran.</div>
+            {/each}
+          </div>
         </div>
-      </div>
+      {/if}
 
-      <div class="col-12 col-lg-6">
+      <div class={showCardArusKas ? 'col-12 col-lg-6' : 'col-12'}>
         <div class="ap-card h-100 overflow-hidden d-flex flex-column">
           <div class="ap-card-header">
             <h6 class="fw-bold font-display text-ink mb-0">

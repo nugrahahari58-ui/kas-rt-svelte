@@ -37,6 +37,17 @@ export function normalizeVisibilitasKeuangan(raw) {
   };
 }
 
+export const DEFAULT_SETTING_UI = {
+  visible_card_arus_kas: true
+};
+
+export function normalizeSettingUi(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    visible_card_arus_kas: typeof src.visible_card_arus_kas === 'boolean' ? src.visible_card_arus_kas : true
+  };
+}
+
 function loadThemePrefs() {
   if (!browser) return { theme: 'light', accent: 'royal' };
   try {
@@ -91,7 +102,8 @@ export const appState = $state({
     kategori_pengeluaran: [],
     kategori_aset: [],
     kategori_surat: [],
-    visibilitas_keuangan: { ...DEFAULT_VISIBILITAS_KEUANGAN }
+    visibilitas_keuangan: { ...DEFAULT_VISIBILITAS_KEUANGAN },
+    setting_ui: { ...DEFAULT_SETTING_UI }
   },
   ringkasanKas: {
     saldo_awal: 0,
@@ -146,7 +158,8 @@ function applyBootstrapPayload(data, includeAdmin = false) {
       kategori_pengeluaran: Array.isArray(data.settings.kategori_pengeluaran) ? data.settings.kategori_pengeluaran : [],
       kategori_aset: Array.isArray(data.settings.kategori_aset) ? data.settings.kategori_aset : [],
       kategori_surat: Array.isArray(data.settings.kategori_surat) ? data.settings.kategori_surat : [],
-      visibilitas_keuangan: normalizeVisibilitasKeuangan(data.settings.visibilitas_keuangan)
+      visibilitas_keuangan: normalizeVisibilitasKeuangan(data.settings.visibilitas_keuangan),
+      setting_ui: normalizeSettingUi(data.settings.setting_ui)
     };
   }
 
@@ -325,6 +338,10 @@ export function closeConfirm() {
 
 export function isSuperAdmin(user = appState.user) {
   return ['SUPER_ADMIN', 'ADMIN'].includes(String(user?.role || '').toUpperCase());
+}
+
+export function setSettingUi(next) {
+  appState.settings.setting_ui = normalizeSettingUi(next);
 }
 
 export function formatRupiah(angka) {

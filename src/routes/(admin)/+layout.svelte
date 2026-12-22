@@ -14,11 +14,13 @@
     aset: { title: 'Aset & Inventaris', sub: 'Daftar perlengkapan dan ketersediaan barang RT' },
     'layanan-warga': { title: 'Layanan Warga', sub: 'Kelola permohonan surat & pengaduan masuk' },
     umkm: { title: 'Daftar UMKM Warga', sub: 'Direktori usaha produktif warga sekitar' },
-    settings: { title: 'Pengaturan Sistem', sub: 'Konfigurasi identitas RT, tarif iuran & portal' }
+    settings: { title: 'Pengaturan Sistem', sub: 'Konfigurasi identitas RT, tarif iuran & portal' },
+    'settings/ui': { title: 'Setting UI', sub: 'Kontrol visibilitas komponen tampilan portal publik' }
   };
 
-  let currentSlug = $derived(page.url.pathname.replace(/^\/+/, '').split('/')[0] || 'dashboard');
-  let currentMeta = $derived(pageMeta[currentSlug] || pageMeta.dashboard);
+  let currentPath = $derived(page.url.pathname.replace(/^\/+|\/+$/g, '') || 'dashboard');
+  let currentSlug = $derived(currentPath.split('/')[0] || 'dashboard');
+  let currentMeta = $derived(pageMeta[currentPath] || pageMeta[currentSlug] || pageMeta.dashboard);
   let pendingLayananCount = $derived(
     appState.pengaduanSaran.filter((a) => a.status !== 'Selesai').length +
       appState.permohonanSurat.filter((s) => s.status !== 'Selesai').length

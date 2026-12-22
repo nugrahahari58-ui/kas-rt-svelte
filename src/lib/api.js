@@ -295,3 +295,13 @@ export function updateVisibilitasKeuangan(visibilitas) {
     auth: true
   });
 }
+
+export function updateSettingUi(payload) {
+  return apiRequest('/settings/ui', {
+    method: 'PATCH',
+    body: {
+      visible_card_arus_kas: Boolean(payload?.visible_card_arus_kas)
+    },
+    auth: true
+  });
+}

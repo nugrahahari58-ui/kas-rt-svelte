@@ -24,6 +24,7 @@ import {
   mapTinggalToDb,
   mapUmkmDto,
   mapWargaDto,
+  normalizeSettingUi,
   normalizeVisibilitasKeuangan,
   redactRingkasanKas
 } from '../mappers.js';
@@ -1427,7 +1428,8 @@ router.put('/settings', async (req, res, next) => {
           : current.kategori_surat,
         visibilitas_keuangan: visibilitasPatch
           ? normalizeVisibilitasKeuangan(visibilitasPatch, current.visibilitas_keuangan)
-          : current.visibilitas_keuangan
+          : current.visibilitas_keuangan,
+        setting_ui: current.setting_ui
       };
 
       if (!Number.isFinite(nextSettings.nominal_iuran) || nextSettings.nominal_iuran < 0) {
@@ -1487,6 +1489,42 @@ router.patch('/settings/visibilitas-keuangan', requireSuperAdmin, async (req, re
     });
 
     return res.json({ settings: result });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.patch('/settings/ui', requireSuperAdmin, async (req, res, next) => {
+  try {
+    if (
+      !req.body ||
+      typeof req.body !== 'object' ||
+      Array.isArray(req.body) ||
+      typeof req.body.visible_card_arus_kas !== 'boolean'
+    ) {
+      return res.status(400).json({
+        error: "Field 'visible_card_arus_kas' wajib bernilai boolean (true/false)."
+      });
+    }
+
+    const normalized = normalizeSettingUi({
+      visible_card_arus_kas: req.body.visible_card_arus_kas
+    });
+
+    const settingUi = await withTransaction(async (client) => {
+      const { org } = await resolveDefaultOrg(client);
+
+      await client.query(
+        `UPDATE organisasi
+         SET pengaturan = COALESCE(pengaturan, '{}'::jsonb) || jsonb_build_object('setting_ui', $1::jsonb)
+         WHERE id = $2`,
+        [JSON.stringify(normalized), org.id]
+      );
+
+      return normalized;
+    });
+
+    return res.json({ setting_ui: settingUi });
   } catch (err) {
     return next(err);
   }

@@ -319,6 +319,18 @@ export const DEFAULT_VISIBILITAS_KEUANGAN = Object.freeze({
   sisa_saldo_kas: true
 });
 
+export const DEFAULT_SETTING_UI = Object.freeze({
+  visible_card_arus_kas: true
+});
+
+export function normalizeSettingUi(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  return {
+    visible_card_arus_kas:
+      typeof src.visible_card_arus_kas === 'boolean' ? src.visible_card_arus_kas : true
+  };
+}
+
 export function normalizeVisibilitasKeuangan(raw, fallback = DEFAULT_VISIBILITAS_KEUANGAN) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const fb = fallback && typeof fallback === 'object' && !Array.isArray(fallback)
@@ -404,7 +416,8 @@ export function mapSettingsDto(org, defaultJenisIuran) {
           'Surat Keterangan Usaha',
           'Lainnya'
         ],
-    visibilitas_keuangan: normalizeVisibilitasKeuangan(cfg.visibilitas_keuangan)
+    visibilitas_keuangan: normalizeVisibilitasKeuangan(cfg.visibilitas_keuangan),
+    setting_ui: normalizeSettingUi(cfg.setting_ui)
   };
 }
 

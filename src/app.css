@@ -639,6 +639,76 @@ h6,
   color: var(--accent);
 }
 
+.ap-nav-parent.active-parent {
+  color: var(--ink-primary);
+  font-weight: 600;
+  background: var(--bg-hover);
+}
+
+.ap-nav-parent.active-parent > .ap-nav-item-left i {
+  color: var(--accent);
+}
+
+.ap-nav-chevron {
+  width: auto !important;
+  font-size: 0.7rem !important;
+  color: var(--ink-muted);
+  transition: transform 0.18s ease, color 0.16s ease;
+}
+
+.ap-nav-chevron.open {
+  transform: rotate(180deg);
+}
+
+.ap-nav-submenu {
+  margin: 0.15rem 0 0.4rem 1.25rem;
+  padding-left: 0.65rem;
+  border-left: 1.5px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ap-nav-subitem {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 9px;
+  color: var(--ink-secondary);
+  font-size: 0.83rem;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.ap-nav-subitem i {
+  width: 16px;
+  text-align: center;
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+  transition: color 0.16s ease;
+}
+
+.ap-nav-subitem:hover {
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.ap-nav-subitem:hover i {
+  color: var(--accent);
+}
+
+.ap-nav-subitem.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ap-nav-subitem.active i {
+  color: var(--accent);
+}
+
 .ap-sidebar-footer {
   padding: 0.9rem;
   border-top: 1px dashed var(--border-dashed);

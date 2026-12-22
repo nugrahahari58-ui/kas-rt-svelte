@@ -104,32 +104,46 @@ router.get('/health', async (_req, res) => {
 router.get('/bootstrap/public', async (_req, res, next) => {
   try {
     const { org, defaultJenisIuran } = await resolveDefaultOrg();
+    const settings = mapSettingsDto(org, defaultJenisIuran);
+    const isCardArusKasVisible = settings.setting_ui.visible_card_arus_kas;
+
     const [common, iuranRes, kasKeluarRes] = await Promise.all([
       fetchCommonPublicSlices(org.id),
-      query(
-        `SELECT kode_transaksi, nominal, kategori, bulan_periode, tahun_periode, tanggal_transaksi
-         FROM buku_kas
-         WHERE organisasi_id = $1 AND jenis_transaksi = 'PEMASUKAN'
-         ORDER BY tanggal_transaksi DESC, dibuat_pada DESC`,
-        [org.id]
-      ),
-      query(
-        `SELECT kode_transaksi, keterangan, kategori, nominal, tanggal_transaksi
-         FROM buku_kas
-         WHERE organisasi_id = $1 AND jenis_transaksi = 'PENGELUARAN'
-         ORDER BY tanggal_transaksi DESC, dibuat_pada DESC`,
-        [org.id]
-      )
+      isCardArusKasVisible
+        ? query(
+            `SELECT kode_transaksi, nominal, kategori, bulan_periode, tahun_periode, tanggal_transaksi
+             FROM buku_kas
+             WHERE organisasi_id = $1 AND jenis_transaksi = 'PEMASUKAN'
+             ORDER BY tanggal_transaksi DESC, dibuat_pada DESC`,
+            [org.id]
+          )
+        : Promise.resolve({ rows: [] }),
+      isCardArusKasVisible
+        ? query(
+            `SELECT kode_transaksi, keterangan, kategori, nominal, tanggal_transaksi
+             FROM buku_kas
+             WHERE organisasi_id = $1 AND jenis_transaksi = 'PENGELUARAN'
+             ORDER BY tanggal_transaksi DESC, dibuat_pada DESC`,
+            [org.id]
+          )
+        : Promise.resolve({ rows: [] })
     ]);
 
-    const settings = mapSettingsDto(org, defaultJenisIuran);
+    const ringkasanKas = isCardArusKasVisible
+      ? redactRingkasanKas(common.ringkasanKas, settings.visibilitas_keuangan)
+      : redactRingkasanKas(common.ringkasanKas, {
+          saldo_awal: false,
+          pemasukan_iuran: false,
+          kas_keluar: false,
+          sisa_saldo_kas: false
+        });
 
     return res.json({
       settings,
       ...common,
-      ringkasanKas: redactRingkasanKas(common.ringkasanKas, settings.visibilitas_keuangan),
-      iuran: iuranRes.rows.map(mapPublicIuranDto),
-      kasKeluar: kasKeluarRes.rows.map(mapPublicKasKeluarDto)
+      ringkasanKas,
+      iuran: isCardArusKasVisible ? iuranRes.rows.map(mapPublicIuranDto) : [],
+      kasKeluar: isCardArusKasVisible ? kasKeluarRes.rows.map(mapPublicKasKeluarDto) : []
     });
   } catch (err) {
     return next(err);

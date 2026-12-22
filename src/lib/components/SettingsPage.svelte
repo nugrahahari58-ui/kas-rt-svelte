@@ -4,6 +4,7 @@
     appState,
     formatRupiah,
     isSuperAdmin,
+    normalizeSettingUi,
     normalizeVisibilitasKeuangan,
     requestConfirm,
     showToast
@@ -51,7 +52,11 @@
     if (savingSettings) return;
     savingSettings = true;
     try {
-      const { visibilitas_keuangan: _ignoredVis, ...generalSettings } = appState.settings;
+      const {
+        visibilitas_keuangan: _ignoredVis,
+        setting_ui: _ignoredSettingUi,
+        ...generalSettings
+      } = appState.settings;
       const payload = {
         ...generalSettings,
         nominal_iuran: Number(appState.settings.nominal_iuran || 0)
@@ -60,7 +65,8 @@
       if (res?.settings) {
         appState.settings = {
           ...res.settings,
-          visibilitas_keuangan: normalizeVisibilitasKeuangan(res.settings.visibilitas_keuangan)
+          visibilitas_keuangan: normalizeVisibilitasKeuangan(res.settings.visibilitas_keuangan),
+          setting_ui: normalizeSettingUi(res.settings.setting_ui ?? appState.settings.setting_ui)
         };
       }
       showToast('Pengaturan sistem berhasil disimpan!', 'success');
@@ -79,7 +85,8 @@
       if (res?.settings) {
         appState.settings = {
           ...res.settings,
-          visibilitas_keuangan: normalizeVisibilitasKeuangan(res.settings.visibilitas_keuangan)
+          visibilitas_keuangan: normalizeVisibilitasKeuangan(res.settings.visibilitas_keuangan),
+          setting_ui: normalizeSettingUi(res.settings.setting_ui ?? appState.settings.setting_ui)
         };
       } else {
         appState.settings.visibilitas_keuangan = normalizeVisibilitasKeuangan({
