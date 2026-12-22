@@ -77,17 +77,21 @@ app.use((err, _req, res, _next) => {
   return res.status(500).json({ error: message });
 });
 
-const server = app.listen(PORT, () => {
-  console.log(`[kas-rt-backend] Server berjalan di http://localhost:${PORT}`);
-});
-
-async function shutdown(signal) {
-  console.log(`[kas-rt-backend] Menerima ${signal}, menutup server...`);
-  server.close(async () => {
-    await closePool();
-    process.exit(0);
+if (!process.env.VERCEL) {
+  const server = app.listen(PORT, () => {
+    console.log(`[kas-rt-backend] Server berjalan di http://localhost:${PORT}`);
   });
+
+  async function shutdown(signal) {
+    console.log(`[kas-rt-backend] Menerima ${signal}, menutup server...`);
+    server.close(async () => {
+      await closePool();
+      process.exit(0);
+    });
+  }
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
 }
 
-process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));
+export default app;

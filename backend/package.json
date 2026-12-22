@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "REST API Backend untuk kas-rt-svelte terhubung langsung ke PostgreSQL db_perumahan",
   "type": "module",
+  "main": "src/server.js",
   "private": true,
   "scripts": {
     "start": "node src/server.js",

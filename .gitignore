@@ -6,6 +6,7 @@ dist/
 dist-ssr/
 build/
 .svelte-kit/
+.vercel/
 
 # Environment variables
 .env
