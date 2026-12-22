@@ -10,6 +10,7 @@
   } from '../store.svelte.js';
 
   let searchUmkm = $state('');
+  let mobileNavOpen = $state(false);
   let activePublicModal = $state(null); // 'surat' | 'aduan' | null
   let submittingSurat = $state(false);
   let submittingAduan = $state(false);
@@ -124,8 +125,9 @@
 
   $effect(() => {
     function onKey(e) {
-      if (e.key === 'Escape' && activePublicModal) {
-        activePublicModal = null;
+      if (e.key === 'Escape') {
+        if (activePublicModal) activePublicModal = null;
+        else if (mobileNavOpen) mobileNavOpen = false;
       }
     }
     window.addEventListener('keydown', onKey);
@@ -135,27 +137,27 @@
 
 <!-- Frosted-Glass Sticky Navbar -->
 <nav class="navbar navbar-expand-lg landing-nav sticky-top">
-  <div class="container py-1">
+  <div class="container py-1 d-flex align-items-center justify-content-between gap-2 flex-nowrap">
     <button
       type="button"
-      class="navbar-brand btn btn-link text-decoration-none d-flex align-items-center gap-2 p-0 border-0"
+      class="navbar-brand btn btn-link text-decoration-none d-flex align-items-center gap-2 p-0 m-0 border-0 min-w-0 flex-shrink-1 overflow-hidden"
       ondblclick={() => (appState.showLoginModal = true)}
       title="Klik 2x untuk Login Pengurus"
     >
       <span class="ap-brand-mark">
         <i class="fa-solid fa-hotel"></i>
       </span>
-      <div class="text-start">
-        <div class="fw-bold font-display text-ink lh-1" style="font-size: 1rem;">
+      <div class="text-start min-w-0">
+        <div class="fw-bold font-display text-ink lh-1 text-truncate" style="font-size: 0.96rem;">
           {appState.settings.rt_name}
         </div>
-        <small class="text-ink-muted text-uppercase d-block" style="font-size: 0.62rem; letter-spacing: 0.05em;">
+        <small class="text-ink-muted text-uppercase d-block text-truncate" style="font-size: 0.62rem; letter-spacing: 0.04em;">
           {appState.settings.rt_sub}
         </small>
       </div>
     </button>
 
-    <div class="d-flex align-items-center gap-2">
+    <div class="d-flex align-items-center gap-1 gap-sm-2 flex-shrink-0">
       <a href="#section-info" class="btn btn-surface btn-sm d-none d-lg-inline-flex">Informasi</a>
       <a href="#section-transparansi" class="btn btn-surface btn-sm d-none d-md-inline-flex">Transparansi Kas</a>
       <a href="#section-umkm" class="btn btn-surface btn-sm d-none d-md-inline-flex">UMKM Warga</a>
@@ -173,13 +175,43 @@
 
       <button
         type="button"
-        class="btn btn-primary btn-sm px-3 py-2"
+        class="btn btn-primary btn-sm px-2 px-sm-3 py-2 text-nowrap"
         onclick={() => (appState.showLoginModal = true)}
       >
-        <i class="fa-solid fa-lock me-1"></i> Login Pengurus
+        <i class="fa-solid fa-lock me-1"></i><span class="d-none d-sm-inline">Login Pengurus</span><span class="d-sm-none">Login</span>
+      </button>
+
+      <button
+        type="button"
+        class="btn-icon d-md-none"
+        style="width: 34px; height: 34px;"
+        aria-label={mobileNavOpen ? 'Tutup menu navigasi' : 'Buka menu navigasi'}
+        aria-expanded={mobileNavOpen}
+        onclick={() => (mobileNavOpen = !mobileNavOpen)}
+      >
+        <i class="fa-solid {mobileNavOpen ? 'fa-xmark' : 'fa-bars'} small"></i>
       </button>
     </div>
   </div>
+
+  {#if mobileNavOpen}
+    <div class="landing-mobile-menu d-md-none w-100">
+      <div class="container d-flex flex-column gap-1">
+        <a href="#section-info" class="landing-mobile-link" onclick={() => (mobileNavOpen = false)}>
+          <span><i class="fa-solid fa-bullhorn text-accent me-2"></i>Informasi &amp; Pengumuman</span>
+          <i class="fa-solid fa-chevron-right small text-ink-muted"></i>
+        </a>
+        <a href="#section-transparansi" class="landing-mobile-link" onclick={() => (mobileNavOpen = false)}>
+          <span><i class="fa-solid fa-wallet text-accent me-2"></i>Transparansi Kas &amp; Aset</span>
+          <i class="fa-solid fa-chevron-right small text-ink-muted"></i>
+        </a>
+        <a href="#section-umkm" class="landing-mobile-link" onclick={() => (mobileNavOpen = false)}>
+          <span><i class="fa-solid fa-store text-accent me-2"></i>Direktori UMKM Warga</span>
+          <i class="fa-solid fa-chevron-right small text-ink-muted"></i>
+        </a>
+      </div>
+    </div>
+  {/if}
 </nav>
 
 <!-- Notus + Able Pro Gradient Hero -->
@@ -195,17 +227,17 @@
     <div class="row align-items-center g-4">
       <div class="col-12 col-lg-8">
         <span
-          class="d-inline-flex align-items-center gap-2 px-3 py-1 rounded-pill mb-3 small fw-semibold"
+          class="landing-hero-badge d-inline-flex align-items-center gap-2 px-3 py-1 rounded-pill mb-3 small fw-semibold"
           style="background: rgba(255,255,255,0.16); backdrop-filter: blur(6px);"
         >
-          <i class="fa-solid fa-shield-heart"></i>
-          Portal Transparansi & Layanan Warga {appState.settings.rt_name}
+          <i class="fa-solid fa-shield-heart flex-shrink-0"></i>
+          <span>Portal Transparansi &amp; Layanan Warga {appState.settings.rt_name}</span>
         </span>
         <h1 class="landing-hero-title mb-3">{heroTitle}</h1>
         <p class="opacity-75 fs-6 mb-4" style="max-width: 600px;">
           {appState.settings.hero_subtitle}
         </p>
-        <div class="d-flex flex-wrap gap-2">
+        <div class="d-flex flex-wrap gap-2 landing-hero-actions">
           <a href="#section-transparansi" class="btn bg-white text-dark fw-bold px-4 py-2 rounded-3 shadow-sm">
             <i class="fa-solid fa-wallet text-accent me-2"></i>Lihat Transparansi Kas
           </a>
@@ -217,6 +249,29 @@
           >
             <i class="fa-solid fa-file-signature me-2"></i>Ajukan Surat
           </button>
+        </div>
+      </div>
+
+      <!-- Compact Mobile/Tablet Saldo Kas Summary -->
+      <div class="col-12 d-lg-none">
+        <div
+          class="p-3 rounded-4"
+          style="background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.22); backdrop-filter: blur(10px);"
+        >
+          <div class="d-flex justify-content-between align-items-baseline gap-2 mb-2">
+            <span class="small opacity-75">Saldo Kas Terbuka</span>
+            <span class="fs-5 fw-bold font-display tabular-nums">{formatPrivateRupiah(totalSaldoRaw, vis.sisa_saldo_kas)}</span>
+          </div>
+          <div class="row g-2 border-top pt-2 small opacity-90" style="border-color: rgba(255,255,255,0.2) !important;">
+            <div class="col-6">
+              <div class="opacity-75" style="font-size: 0.72rem;">Pemasukan</div>
+              <strong class="tabular-nums">{formatPrivateRupiah(totalPemasukanRaw, vis.pemasukan_iuran)}</strong>
+            </div>
+            <div class="col-6 text-end">
+              <div class="opacity-75" style="font-size: 0.72rem;">Pengeluaran</div>
+              <strong class="tabular-nums">{formatPrivateRupiah(totalPengeluaranRaw, vis.kas_keluar)}</strong>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -411,17 +466,17 @@
 
           <div class="ap-well p-4 text-center mb-3" style="border-left: 4px solid var(--accent);">
             <span class="text-ink-muted small fw-semibold d-block mb-1">Total Saldo Kas RT/RW</span>
-            <span class="fw-bold font-display text-accent fs-1 tabular-nums">{formatPrivateRupiah(totalSaldoRaw, vis.sisa_saldo_kas)}</span>
+            <span class="fw-bold font-display text-accent fs-1 landing-saldo-amount tabular-nums">{formatPrivateRupiah(totalSaldoRaw, vis.sisa_saldo_kas)}</span>
           </div>
 
           <div class="row g-3 mb-3">
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <div class="ap-well p-3">
                 <small class="text-ink-muted d-block">Total Pemasukan</small>
                 <span class="fw-bold font-display text-success fs-5 tabular-nums">{formatPrivateRupiah(totalPemasukanRaw, vis.pemasukan_iuran)}</span>
               </div>
             </div>
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <div class="ap-well p-3">
                 <small class="text-ink-muted d-block">Total Pengeluaran</small>
                 <span class="fw-bold font-display text-danger fs-5 tabular-nums">{formatPrivateRupiah(totalPengeluaranRaw, vis.kas_keluar)}</span>
@@ -465,6 +520,9 @@
               <i class="fa-solid fa-boxes-stacked text-accent me-2"></i>Inventaris Aset RT/RW
             </h6>
             <span class="ap-badge ap-badge-neutral tabular-nums">{appState.aset.length} Item</span>
+          </div>
+          <div class="d-md-none px-3 py-2 small text-ink-muted border-bottom" style="border-color: var(--border-subtle) !important; font-size: 0.72rem;">
+            <i class="fa-solid fa-arrows-left-right me-1"></i>Geser tabel ke samping untuk melihat detail
           </div>
           <div class="table-responsive flex-grow-1">
             <table class="table ap-table">
@@ -523,7 +581,7 @@
         </h4>
         <small class="text-ink-secondary">Dukung usaha produktif tetangga di lingkungan {appState.settings.rt_name}</small>
       </div>
-      <div class="input-icon-wrap" style="min-width: 260px;">
+      <div class="input-icon-wrap ap-search-umkm">
         <i class="fa-solid fa-magnifying-glass"></i>
         <input
           type="text"

@@ -67,7 +67,7 @@ export async function apiRequest(path, { method = 'GET', body = undefined, auth 
       body: body !== undefined ? JSON.stringify(body) : undefined
     });
   } catch {
-    throw new Error('Gagal terhubung ke server API. Pastikan backend dan PostgreSQL sedang berjalan.');
+    throw new Error('Tidak dapat terhubung ke layanan. Periksa koneksi internet Anda dan coba lagi.');
   }
 
   let data = null;
@@ -87,7 +87,7 @@ export async function apiRequest(path, { method = 'GET', body = undefined, auth 
         unauthorizedHandler();
       }
     }
-    const err = new Error(data?.error || data?.message || `Gagal terhubung ke server (HTTP ${response.status})`);
+    const err = new Error(data?.error || data?.message || 'Permintaan gagal diproses. Silakan coba lagi.');
     err.status = response.status;
     throw err;
   }

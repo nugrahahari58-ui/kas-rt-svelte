@@ -163,7 +163,7 @@
         </button>
       </div>
 
-      <div class="input-icon-wrap" style="min-width: 220px;">
+      <div class="input-icon-wrap ap-search-input">
         <i class="fa-solid fa-magnifying-glass"></i>
         <input type="text" class="form-control" placeholder="Cari kepala keluarga / rumah..." bind:value={search} />
       </div>
@@ -217,8 +217,11 @@
 
 <!-- 12-Month Matrix -->
 <div class="ap-table-wrap">
+  <div class="d-md-none px-3 py-2 small text-ink-muted border-bottom" style="border-color: var(--border-subtle) !important; font-size: 0.72rem;">
+    <i class="fa-solid fa-arrows-left-right me-1"></i>Geser ke samping untuk melihat 12 bulan (kolom nama tetap menempel)
+  </div>
   <div class="table-responsive">
-    <table class="table ap-table table-hover">
+    <table class="table ap-table table-hover ceklist-table">
       <thead class="text-center">
         <tr>
           <th class="text-start" style="min-width: 190px;">Kepala Keluarga</th>
@@ -272,7 +275,7 @@
               {@const paidCell = wajib ? isPaid(w.id_warga, m.full) : false}
               <td class="text-center">
                 {#if wajib}
-                  <div class="d-inline-flex flex-column align-items-center gap-1">
+                  <div class="ceklist-hit-area">
                     <input
                       type="checkbox"
                       class="ceklist-checkbox"

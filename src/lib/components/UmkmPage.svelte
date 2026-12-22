@@ -142,17 +142,17 @@
             <input id="uNama" type="text" class="form-control" bind:value={form.nama_usaha} required />
           </div>
           <div class="row g-3 mb-3">
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold" for="uPemilik">Nama Pemilik</label>
               <input id="uPemilik" type="text" class="form-control" bind:value={form.nama_pemilik} required />
             </div>
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold" for="uLokasi">Alamat / Blok</label>
               <input id="uLokasi" type="text" class="form-control" bind:value={form.alamat_lokasi} required />
             </div>
           </div>
           <div class="row g-3 mb-3">
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold" for="uKategori">Kategori Usaha</label>
               <select id="uKategori" class="form-select" bind:value={form.kategori_usaha}>
                 <option value="Kuliner / Makanan & Minuman">Kuliner / Makanan & Minuman</option>
@@ -162,7 +162,7 @@
                 <option value="Lainnya">Lainnya</option>
               </select>
             </div>
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold" for="uHp">No. HP / WhatsApp</label>
               <input id="uHp" type="text" class="form-control tabular-nums" bind:value={form.no_hp} />
             </div>

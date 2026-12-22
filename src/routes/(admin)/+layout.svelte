@@ -36,17 +36,17 @@
     <div class="ap-brand-mark mb-3" style="width: 52px; height: 52px; font-size: 1.25rem;">
       <i class="fa-solid fa-spinner fa-spin"></i>
     </div>
-    <h6 class="fw-bold font-display text-ink mb-1">Menghubungkan ke Database...</h6>
-    <small class="text-ink-muted">Memuat data langsung dari server PostgreSQL</small>
+    <h6 class="fw-bold font-display text-ink mb-1">Memuat Data...</h6>
+    <small class="text-ink-muted">Mohon tunggu sebentar, sedang menyiapkan halaman</small>
   </div>
 {:else}
   <Sidebar />
   <div class="ap-main">
     <header class="ap-topbar">
-      <div class="d-flex align-items-center gap-3 min-w-0">
+      <div class="d-flex align-items-center gap-2 gap-sm-3 min-w-0 flex-grow-1">
         <button
           type="button"
-          class="btn-icon d-lg-none"
+          class="btn-icon d-lg-none flex-shrink-0"
           aria-label="Buka Menu Navigasi"
           onclick={() => (appState.mobileSidebarOpen = !appState.mobileSidebarOpen)}
         >
@@ -60,7 +60,7 @@
         </div>
       </div>
 
-      <div class="d-flex align-items-center gap-2">
+      <div class="d-flex align-items-center gap-1 gap-sm-2 flex-shrink-0">
         <!-- Ctrl + K Search Trigger -->
         <button
           type="button"
@@ -114,7 +114,7 @@
         </button>
 
         <!-- User Avatar Chip -->
-        <div class="d-flex align-items-center gap-2 ps-2 ms-1 border-start" style="border-color: var(--border) !important;">
+        <div class="d-flex align-items-center gap-2 ps-2 ms-1 border-start ap-topbar-user" style="border-color: var(--border) !important;">
           <div class="text-end d-none d-sm-block lh-sm">
             <div class="fw-semibold small text-ink">{appState.user?.fullname || 'Pengurus'}</div>
             <span class="ap-badge ap-badge-accent" style="font-size: 0.65rem; padding: 0.14rem 0.45rem;">
@@ -133,7 +133,7 @@
         <div class="alert alert-danger d-flex flex-wrap align-items-center justify-content-between gap-2 rounded-3 mb-4">
           <div class="small d-flex align-items-center gap-2">
             <i class="fa-solid fa-triangle-exclamation"></i>
-            <span><strong>Koneksi Database Terputus:</strong> {appState.dbError}</span>
+            <span><strong>Gagal Memuat Data:</strong> {appState.dbError}</span>
           </div>
           <button type="button" class="btn btn-danger btn-sm px-3" onclick={() => initApp()}>
             <i class="fa-solid fa-rotate-right me-1"></i> Coba Lagi

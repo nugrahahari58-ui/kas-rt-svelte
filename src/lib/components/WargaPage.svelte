@@ -202,7 +202,7 @@
 <div class="ap-card mb-4">
   <div class="p-3 d-flex flex-column gap-3">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-      <div class="input-icon-wrap flex-grow-1" style="max-width: 360px;">
+      <div class="input-icon-wrap flex-grow-1 ap-search-wide">
         <i class="fa-solid fa-magnifying-glass"></i>
         <input
           type="text"
@@ -382,7 +382,7 @@
             <input id="wNama" type="text" class="form-control" bind:value={form.nama} required />
           </div>
           <div class="row g-3 mb-3">
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold" for="wNik">NIK (16 Digit — Opsional)</label>
               <input
                 id="wNik"
@@ -393,20 +393,20 @@
                 bind:value={form.nik}
               />
             </div>
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold" for="wRumah">No. Rumah / Blok</label>
               <input id="wRumah" type="text" class="form-control" maxlength="30" bind:value={form.no_rumah} required />
             </div>
           </div>
           <div class="row g-3 mb-3">
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold" for="wJk">Jenis Kelamin</label>
               <select id="wJk" class="form-select" bind:value={form.jenis_kelamin}>
                 <option value="Laki-laki">Laki-laki</option>
                 <option value="Perempuan">Perempuan</option>
               </select>
             </div>
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold" for="wPosisi">Posisi Keluarga</label>
               <select id="wPosisi" class="form-select" bind:value={form.posisi_keluarga}>
                 <option value="Kepala Keluarga">Kepala Keluarga</option>

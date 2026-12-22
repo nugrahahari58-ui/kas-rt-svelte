@@ -230,7 +230,7 @@ export async function initApp() {
     }
     await refreshPublicData();
   } catch (err) {
-    appState.dbError = err?.message || 'Gagal memuat data dari server database PostgreSQL.';
+    appState.dbError = err?.message || 'Gagal memuat data. Silakan muat ulang halaman.';
   } finally {
     appState.loading = false;
   }

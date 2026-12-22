@@ -205,7 +205,7 @@
         <strong class="text-white tabular-nums">{totalWarga} warga aktif</strong> ({totalKK} KK{#if totalBebasIuran > 0}, {totalWajibIuran} wajib iuran{/if}). Pantau pemasukan, pengeluaran, dan layanan warga secara real-time.
       </p>
     </div>
-    <div class="col-12 col-lg-5 d-flex flex-wrap justify-content-lg-end gap-2">
+    <div class="col-12 col-lg-5 d-flex flex-wrap justify-content-lg-end gap-2 ap-welcome-actions">
       {#if canManagePrivacy}
         <button
           type="button"
@@ -489,7 +489,7 @@
       </div>
       <div class="ap-card-body">
         <div class="w-100 overflow-hidden">
-          <svg viewBox="0 0 500 185" class="w-100" style="height: 215px;" role="img" aria-label="Grafik Arus Kas Bulanan">
+          <svg viewBox="0 0 500 185" class="w-100 ap-chart-svg" role="img" aria-label="Grafik Arus Kas Bulanan">
             <defs>
               <linearGradient id="gradMasuk" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.30" />

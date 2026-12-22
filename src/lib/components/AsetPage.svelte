@@ -171,13 +171,13 @@
             <input id="aNama" type="text" class="form-control" bind:value={form.nama_barang} required />
           </div>
           <div class="row g-3 mb-3">
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold" for="aKat">Kategori</label>
               <select id="aKat" class="form-select" bind:value={form.kategori}>
                 {#each appState.settings.kategori_aset as k}<option value={k}>{k}</option>{/each}
               </select>
             </div>
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold" for="aJumlah">Jumlah Total</label>
               <input id="aJumlah" type="number" class="form-control tabular-nums" min="1" bind:value={form.jumlah_total} required />
             </div>

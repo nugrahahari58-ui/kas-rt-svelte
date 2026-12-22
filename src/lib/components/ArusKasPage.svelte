@@ -204,17 +204,17 @@
 <div class="ap-card mb-4">
   <div class="p-3 d-flex flex-wrap gap-2 align-items-center justify-content-between">
     <div class="d-flex flex-wrap gap-2 flex-grow-1">
-      <div class="input-icon-wrap" style="min-width: 220px;">
+      <div class="input-icon-wrap ap-search-input">
         <i class="fa-solid fa-magnifying-glass"></i>
         <input type="text" class="form-control" placeholder="Cari transaksi atau kategori..." bind:value={search} />
       </div>
-      <select class="form-select" style="max-width: 180px;" bind:value={filterJenis}>
+      <select class="form-select ap-filter-select" bind:value={filterJenis}>
         <option value="">Semua Aliran</option>
         <option value="Pemasukan">Pemasukan</option>
         <option value="Pengeluaran">Pengeluaran</option>
       </select>
     </div>
-    <div class="d-flex flex-wrap gap-2">
+    <div class="d-flex flex-wrap gap-2 ap-toolbar-actions">
       <button type="button" class="btn btn-success fw-semibold px-3" onclick={openMasuk}>
         <i class="fa-solid fa-wallet me-1"></i> Catat Pemasukan
       </button>
@@ -317,13 +317,13 @@
             </div>
           {/if}
           <div class="row g-3 mb-3">
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold" for="mBulan">Bulan</label>
               <select id="mBulan" class="form-select" bind:value={formMasuk.bulan}>
                 {#each MONTHS as m}<option value={m.full}>{m.full}</option>{/each}
               </select>
             </div>
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold" for="mKat">Kategori</label>
               <select id="mKat" class="form-select" bind:value={formMasuk.kategori}>
                 {#each appState.settings.kategori_pemasukan as k}<option value={k}>{k}</option>{/each}
@@ -331,11 +331,11 @@
             </div>
           </div>
           <div class="row g-3">
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold" for="mJumlah">Jumlah (Rp)</label>
               <input id="mJumlah" type="number" class="form-control tabular-nums" min="1" bind:value={formMasuk.jumlah} required />
             </div>
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold" for="mTgl">Tanggal</label>
               <input id="mTgl" type="date" class="form-control" bind:value={formMasuk.tanggal_bayar} required />
             </div>
@@ -390,11 +390,11 @@
             </select>
           </div>
           <div class="row g-3">
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold" for="kJumlah">Jumlah (Rp)</label>
               <input id="kJumlah" type="number" class="form-control tabular-nums" min="1" bind:value={formKeluar.jumlah} required />
             </div>
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold" for="kTgl">Tanggal</label>
               <input id="kTgl" type="date" class="form-control" bind:value={formKeluar.tanggal_keluar} required />
             </div>

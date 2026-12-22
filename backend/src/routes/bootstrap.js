@@ -95,7 +95,7 @@ router.get('/health', async (_req, res) => {
     return res.status(503).json({
       ok: false,
       db: 'disconnected',
-      error: process.env.NODE_ENV === 'production' ? 'Database tidak dapat dijangkau.' : err.message
+      error: process.env.NODE_ENV === 'production' ? 'Layanan sedang tidak tersedia. Silakan coba beberapa saat lagi.' : err.message
     });
   }
 });

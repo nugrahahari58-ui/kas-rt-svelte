@@ -63,7 +63,7 @@
           visibilitas_keuangan: normalizeVisibilitasKeuangan(res.settings.visibilitas_keuangan)
         };
       }
-      showToast('Pengaturan sistem berhasil disimpan ke database!', 'success');
+      showToast('Pengaturan sistem berhasil disimpan!', 'success');
     } catch (err) {
       showToast(err?.message || 'Gagal menyimpan pengaturan sistem.', 'danger');
     } finally {
@@ -140,7 +140,7 @@
     const periode = `${t.berlaku_mulai} s/d ${t.berlaku_sampai || 'Seterusnya'}`;
     requestConfirm({
       title: 'Hapus Master Tarif Iuran?',
-      message: `Tarif ${formatRupiah(t.nominal)} untuk periode ${periode} akan dihapus dari PostgreSQL.`,
+      message: `Tarif ${formatRupiah(t.nominal)} untuk periode ${periode} akan dihapus secara permanen.`,
       confirmText: 'Ya, Hapus',
       variant: 'danger',
       onConfirm: async () => {
@@ -207,7 +207,7 @@
           </div>
 
           <div class="d-flex justify-content-end">
-            <button type="submit" class="btn btn-primary px-4 py-2" disabled={savingSettings}>
+            <button type="submit" class="btn btn-primary px-4 py-2 ap-btn-mobile-full" disabled={savingSettings}>
               {#if savingSettings}
                 <i class="fa-solid fa-spinner fa-spin me-1"></i> Menyimpan...
               {:else}
@@ -239,17 +239,17 @@
       <div class="ap-card-body border-bottom" style="border-color: var(--border-subtle) !important;">
         <form onsubmit={tambahTarif}>
           <div class="row g-2 mb-2">
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold" for="tMulai">Berlaku Mulai</label>
               <input id="tMulai" type="date" class="form-control form-control-sm" bind:value={tarifForm.berlaku_mulai} required />
             </div>
-            <div class="col-6">
+            <div class="col-12 col-sm-6">
               <label class="form-label small fw-semibold" for="tSampai">Berlaku Sampai <span class="text-ink-muted fw-normal">(Opsional)</span></label>
               <input id="tSampai" type="date" class="form-control form-control-sm" bind:value={tarifForm.berlaku_sampai} />
             </div>
           </div>
           <div class="row g-2 align-items-end">
-            <div class="col-5">
+            <div class="col-12 col-sm-5">
               <label class="form-label small fw-semibold" for="tNominal">Nominal (Rp)</label>
               <input
                 id="tNominal"
@@ -260,9 +260,9 @@
                 required
               />
             </div>
-            <div class="col-7">
+            <div class="col-12 col-sm-7">
               <label class="form-label small fw-semibold" for="tKet">Keterangan</label>
-              <div class="d-flex gap-2">
+              <div class="d-flex flex-column flex-sm-row gap-2">
                 <input
                   id="tKet"
                   type="text"
