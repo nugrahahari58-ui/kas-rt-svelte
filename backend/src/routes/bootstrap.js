@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { getPool, getRingkasanKas, query, resolveDefaultOrg } from '../db.js';
 import { isSuperAdminRole, requireAuth } from '../middleware/auth.js';
 import {
+  computeRingkasanDemografi,
   mapAdminIuranDto,
   mapAdminKasKeluarDto,
   mapAgendaDto,
@@ -10,6 +11,7 @@ import {
   mapPeminjamanAsetDto,
   mapPengaduanDto,
   mapPengumumanDto,
+  mapPropertiHunianDto,
   mapPublicIuranDto,
   mapPublicKasKeluarDto,
   mapSettingsDto,
@@ -162,7 +164,8 @@ router.get('/bootstrap/admin', requireAuth, async (req, res, next) => {
       pinjamRes,
       pengaduanRes,
       tarifRes,
-      ceklistTanpaKasRes
+      ceklistTanpaKasRes,
+      propertiRes
     ] = await Promise.all([
       fetchCommonPublicSlices(org.id),
       query(
@@ -172,6 +175,7 @@ router.get('/bootstrap/admin', requireAuth, async (req, res, next) => {
            kk.nomor_kk,
            w.nik,
            w.nama_lengkap,
+           p.properti_id,
            p.nomor_rumah,
            w.jenis_kelamin,
            w.agama,
@@ -182,11 +186,12 @@ router.get('/bootstrap/admin', requireAuth, async (req, res, next) => {
            w.nomor_hp,
            w.status_warga,
            w.kategori_iuran,
-           w.keterangan_iuran
+           w.keterangan_iuran,
+           w.data_tambahan
          FROM warga w
          INNER JOIN kartu_keluarga kk ON kk.id = w.kartu_keluarga_id
          LEFT JOIN LATERAL (
-           SELECT pr.nomor_rumah
+           SELECT pr.id AS properti_id, pr.nomor_rumah
            FROM penghuni_properti pp
            INNER JOIN properti pr ON pr.id = pp.properti_id
            WHERE pp.kartu_keluarga_id = w.kartu_keluarga_id
@@ -309,6 +314,13 @@ router.get('/bootstrap/admin', requireAuth, async (req, res, next) => {
            )
          ORDER BY t.tahun_periode DESC, t.bulan_periode DESC`,
         [org.id]
+      ),
+      query(
+        `SELECT *
+         FROM v_ringkasan_properti_hunian
+         WHERE organisasi_id = $1
+         ORDER BY blok ASC NULLS LAST, nomor_rumah ASC`,
+        [org.id]
       )
     ]);
 
@@ -316,12 +328,16 @@ router.get('/bootstrap/admin', requireAuth, async (req, res, next) => {
     const ringkasanKas = isSuperAdminRole(req.user?.role)
       ? common.ringkasanKas
       : redactRingkasanKas(common.ringkasanKas, settings.visibilitas_keuangan);
+    const properti = propertiRes.rows.map(mapPropertiHunianDto);
+    const ringkasan_demografi = computeRingkasanDemografi(properti);
 
     return res.json({
       settings,
       ...common,
       ringkasanKas,
       warga: wargaRes.rows.map(mapWargaDto),
+      properti,
+      ringkasan_demografi,
       iuran: iuranRes.rows.map(mapAdminIuranDto),
       ceklistTanpaKas: ceklistTanpaKasRes.rows.map(mapCeklistTanpaKasDto),
       kasKeluar: kasKeluarRes.rows.map(mapAdminKasKeluarDto),

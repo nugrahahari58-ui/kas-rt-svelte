@@ -4,6 +4,7 @@ import { getRingkasanKas, query, resolveDefaultOrg, withTransaction } from '../d
 import { isSuperAdminRole, requireAuth, requireSuperAdmin } from '../middleware/auth.js';
 import {
   bulanToNumber,
+  computeRingkasanDemografi,
   isUuid,
   mapAdminIuranDto,
   mapAdminKasKeluarDto,
@@ -15,6 +16,8 @@ import {
   mapKawinToDb,
   mapKondisiAsetToDb,
   mapPengaduanDto,
+  mapPropertiHunianDto,
+  mapRiwayatPenghuniDto,
   mapSettingsDto,
   mapStatusTiketToDb,
   mapStatusUmkmToDb,
@@ -26,6 +29,7 @@ import {
   mapWargaDto,
   normalizeSettingUi,
   normalizeVisibilitasKeuangan,
+  parseDemografiData,
   redactRingkasanKas
 } from '../mappers.js';
 
@@ -74,6 +78,115 @@ function normalizeOptionalValue(val) {
   return trimmed;
 }
 
+const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const VALID_JENIS_HUBUNGAN = new Set(['PEMILIK', 'PENYEWA', 'MENUMPANG']);
+const VALID_PROPERTI_STATUS_FILTER = new Set([
+  'SEMUA',
+  'DIHUNI_PEMILIK',
+  'DISEWAKAN',
+  'KOSONG',
+  'FASUM'
+]);
+
+function isValidIsoDate(val) {
+  if (typeof val !== 'string' || !ISO_DATE_REGEX.test(val.trim())) {
+    return false;
+  }
+  const [y, m, d] = val.trim().split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+function parseNonNegativeIntField(raw, fieldLabel) {
+  if (raw === '' || raw === null || raw === undefined) {
+    return { value: 0, error: null };
+  }
+  if (typeof raw === 'boolean') {
+    return { value: 0, error: `${fieldLabel} harus berupa bilangan bulat >= 0.` };
+  }
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0) {
+    return { value: 0, error: `${fieldLabel} harus berupa bilangan bulat >= 0.` };
+  }
+  return { value: n, error: null };
+}
+
+function parseDemografiPayload(body, existingDataTambahan = null) {
+  const baseObj =
+    existingDataTambahan &&
+    typeof existingDataTambahan === 'object' &&
+    !Array.isArray(existingDataTambahan)
+      ? { ...existingDataTambahan }
+      : {};
+  const existingDemo = parseDemografiData(baseObj);
+
+  const fields = [
+    ['pria', 'Jumlah pria'],
+    ['wanita', 'Jumlah wanita'],
+    ['anak_l', 'Jumlah anak laki-laki'],
+    ['anak_p', 'Jumlah anak perempuan']
+  ];
+
+  let anyCountProvided = false;
+  const nextCounts = {
+    pria: existingDemo.pria,
+    wanita: existingDemo.wanita,
+    anak_l: existingDemo.anak_l,
+    anak_p: existingDemo.anak_p
+  };
+
+  for (const [key, label] of fields) {
+    if (body && body[key] !== undefined) {
+      anyCountProvided = true;
+      const parsed = parseNonNegativeIntField(body[key], label);
+      if (parsed.error) {
+        return { dataTambahan: null, error: parsed.error };
+      }
+      nextCounts[key] = parsed.value;
+    }
+  }
+
+  let catatan = existingDemo.catatan_kependudukan;
+  if (body && body.catatan_kependudukan !== undefined) {
+    catatan =
+      body.catatan_kependudukan === null ? '' : String(body.catatan_kependudukan).trim().slice(0, 300);
+  }
+
+  const computedSum =
+    nextCounts.pria + nextCounts.wanita + nextCounts.anak_l + nextCounts.anak_p;
+  const jumlahJiwa =
+    anyCountProvided || !existingDataTambahan
+      ? computedSum
+      : computedSum > 0
+        ? computedSum
+        : existingDemo.jumlah_jiwa;
+
+  return {
+    dataTambahan: {
+      ...baseObj,
+      pria: nextCounts.pria,
+      wanita: nextCounts.wanita,
+      anak_l: nextCounts.anak_l,
+      anak_p: nextCounts.anak_p,
+      jumlah_jiwa: jumlahJiwa,
+      catatan_kependudukan: catatan
+    },
+    error: null
+  };
+}
+
+function normalizeJenisHubungan(raw, fallback = 'PENYEWA') {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return fallback;
+  }
+  const upper = String(raw).trim().toUpperCase();
+  return VALID_JENIS_HUBUNGAN.has(upper) ? upper : null;
+}
+
 async function fetchWargaByIdOrCode(client, orgId, idOrCode) {
   const baseSelect = `SELECT
        w.id,
@@ -82,6 +195,7 @@ async function fetchWargaByIdOrCode(client, orgId, idOrCode) {
        kk.nomor_kk,
        w.nik,
        w.nama_lengkap,
+       p.properti_id,
        p.nomor_rumah,
        w.jenis_kelamin,
        w.agama,
@@ -92,11 +206,12 @@ async function fetchWargaByIdOrCode(client, orgId, idOrCode) {
        w.nomor_hp,
        w.status_warga,
        w.kategori_iuran,
-       w.keterangan_iuran
+       w.keterangan_iuran,
+       w.data_tambahan
      FROM warga w
      INNER JOIN kartu_keluarga kk ON kk.id = w.kartu_keluarga_id
      LEFT JOIN LATERAL (
-       SELECT pr.nomor_rumah
+       SELECT pr.id AS properti_id, pr.nomor_rumah
        FROM penghuni_properti pp
        INNER JOIN properti pr ON pr.id = pp.properti_id
        WHERE pp.kartu_keluarga_id = w.kartu_keluarga_id
@@ -116,7 +231,15 @@ async function fetchWargaByIdOrCode(client, orgId, idOrCode) {
 async function upsertPropertiAndKk(
   client,
   orgId,
-  { nomorRumah, nomorKk, nik, statusTinggalDb, kategoriIuranDb }
+  {
+    nomorRumah,
+    nomorKk,
+    nik,
+    statusTinggalDb,
+    kategoriIuranDb,
+    enforceSingleOccupant = false,
+    currentKartuKeluargaId = null
+  }
 ) {
   const cleanRumah = String(nomorRumah || '').trim();
   const blok = extractBlok(cleanRumah);
@@ -127,11 +250,52 @@ async function upsertPropertiAndKk(
         ? 'DISEWAKAN'
         : 'DIHUNI_PEMILIK';
 
+  let cleanKk = String(nomorKk || '').trim();
+  if (!cleanKk) {
+    const digits = String(nik || '').replace(/\D/g, '');
+    const suffix = digits ? digits.slice(-14) : crypto.randomBytes(4).toString('hex').toUpperCase();
+    cleanKk = `KK-${suffix}`.slice(0, 20);
+  }
+
   let propRes = await client.query(
-    `SELECT id FROM properti WHERE organisasi_id = $1 AND nomor_rumah = $2 LIMIT 1`,
+    `SELECT id, jenis_properti FROM properti WHERE organisasi_id = $1 AND nomor_rumah = $2 LIMIT 1`,
     [orgId, cleanRumah]
   );
   let propertiId = propRes.rows[0]?.id;
+  if (propRes.rows[0]?.jenis_properti === 'FASUM') {
+    const err = new Error(`Properti ${cleanRumah} adalah Fasum dan tidak dapat ditempati warga.`);
+    err.status = 400;
+    throw err;
+  }
+
+  let kkRes = await client.query(
+    `SELECT id FROM kartu_keluarga WHERE organisasi_id = $1 AND nomor_kk = $2 LIMIT 1`,
+    [orgId, cleanKk]
+  );
+  let kartuKeluargaId = kkRes.rows[0]?.id;
+
+  // Guard: cegah duplikasi penghuni aktif pada 1 rumah yang sama (harus lewat Ganti Penghuni)
+  if (enforceSingleOccupant && propertiId) {
+    const allowedKkId = kartuKeluargaId || currentKartuKeluargaId || null;
+    const activeOccRes = await client.query(
+      `SELECT id, kartu_keluarga_id
+       FROM penghuni_properti
+       WHERE properti_id = $1 AND aktif = TRUE
+       LIMIT 1`,
+      [propertiId]
+    );
+    if (
+      activeOccRes.rows.length > 0 &&
+      (!allowedKkId || activeOccRes.rows[0].kartu_keluarga_id !== allowedKkId)
+    ) {
+      const err = new Error(
+        `Rumah ${cleanRumah} masih memiliki penghuni aktif. Gunakan aksi Ganti Penghuni untuk memindahkan penghuni lama.`
+      );
+      err.status = 409;
+      throw err;
+    }
+  }
+
   if (!propertiId) {
     propRes = await client.query(
       `INSERT INTO properti (organisasi_id, blok, nomor_rumah, jenis_properti, status_hunian, aktif)
@@ -150,19 +314,7 @@ async function upsertPropertiAndKk(
     );
   }
 
-  let cleanKk = String(nomorKk || '').trim();
-  if (!cleanKk) {
-    const digits = String(nik || '').replace(/\D/g, '');
-    const suffix = digits ? digits.slice(-14) : crypto.randomBytes(4).toString('hex').toUpperCase();
-    cleanKk = `KK-${suffix}`.slice(0, 20);
-  }
-
   const statusKependudukan = statusTinggalDb === 'TETAP' ? 'WARGA_TETAP' : 'DOMISILI';
-  let kkRes = await client.query(
-    `SELECT id FROM kartu_keluarga WHERE organisasi_id = $1 AND nomor_kk = $2 LIMIT 1`,
-    [orgId, cleanKk]
-  );
-  let kartuKeluargaId = kkRes.rows[0]?.id;
   if (!kartuKeluargaId) {
     kkRes = await client.query(
       `INSERT INTO kartu_keluarga (organisasi_id, nomor_kk, status_kependudukan, aktif)
@@ -278,6 +430,10 @@ router.post('/warga', async (req, res, next) => {
     if (!statusWargaDb) {
       return res.status(400).json({ error: 'Status warga tidak valid.' });
     }
+    const { dataTambahan, error: demoError } = parseDemografiPayload(req.body, null);
+    if (demoError) {
+      return res.status(400).json({ error: demoError });
+    }
 
     const created = await withTransaction(async (client) => {
       const { org } = await resolveDefaultOrg(client);
@@ -286,7 +442,8 @@ router.post('/warga', async (req, res, next) => {
         nomorKk: noKk,
         nik,
         statusTinggalDb,
-        kategoriIuranDb
+        kategoriIuranDb,
+        enforceSingleOccupant: statusWargaDb === 'AKTIF'
       });
 
       const kodeWarga = await generateNextKode(client, 'warga', 'W', org.id, 3);
@@ -295,9 +452,10 @@ router.post('/warga', async (req, res, next) => {
         `INSERT INTO warga (
            organisasi_id, kartu_keluarga_id, kode_warga, nik, nama_lengkap,
            jenis_kelamin, tanggal_lahir, hubungan_keluarga, nomor_hp, agama,
-           status_perkawinan, status_tinggal, status_warga, kategori_iuran, keterangan_iuran
+           status_perkawinan, status_tinggal, status_warga, kategori_iuran, keterangan_iuran,
+           data_tambahan
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7::date, $8, $9, $10, $11, $12, $13, $14, $15)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::date, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb)
          RETURNING id`,
         [
           org.id,
@@ -314,7 +472,8 @@ router.post('/warga', async (req, res, next) => {
           statusTinggalDb,
           statusWargaDb,
           kategoriIuranDb,
-          keteranganIuran
+          keteranganIuran,
+          JSON.stringify(dataTambahan)
         ]
       );
 
@@ -403,22 +562,35 @@ router.put('/warga/:id', async (req, res, next) => {
         err.status = 400;
         throw err;
       }
+      const { dataTambahan, error: demoError } = parseDemografiPayload(
+        req.body,
+        existing.data_tambahan
+      );
+      if (demoError) {
+        const err = new Error(demoError);
+        err.status = 400;
+        throw err;
+      }
 
       let kartuKeluargaId = existing.kartu_keluarga_id;
       const kategoriChanged = kategoriIuranDb !== (existing.kategori_iuran || 'AKTIF');
       const statusTinggalChanged = statusTinggalDb !== existing.status_tinggal;
+      const reactivated = statusWargaDb === 'AKTIF' && existing.status_warga !== 'AKTIF';
       if (
         noRumah !== existing.nomor_rumah ||
         (noKk && noKk !== existing.nomor_kk) ||
         kategoriChanged ||
-        statusTinggalChanged
+        statusTinggalChanged ||
+        reactivated
       ) {
         const linked = await upsertPropertiAndKk(client, org.id, {
           nomorRumah: noRumah,
           nomorKk: noKk || existing.nomor_kk,
           nik,
           statusTinggalDb,
-          kategoriIuranDb
+          kategoriIuranDb,
+          enforceSingleOccupant: statusWargaDb === 'AKTIF',
+          currentKartuKeluargaId: existing.kartu_keluarga_id
         });
         kartuKeluargaId = linked.kartuKeluargaId;
       }
@@ -437,8 +609,9 @@ router.put('/warga/:id', async (req, res, next) => {
              status_tinggal = $10,
              status_warga = $11,
              kategori_iuran = $12,
-             keterangan_iuran = $13
-         WHERE id = $14 AND organisasi_id = $15`,
+             keterangan_iuran = $13,
+             data_tambahan = $14::jsonb
+         WHERE id = $15 AND organisasi_id = $16`,
         [
           kartuKeluargaId,
           nik,
@@ -453,6 +626,7 @@ router.put('/warga/:id', async (req, res, next) => {
           statusWargaDb,
           kategoriIuranDb,
           keteranganIuran,
+          JSON.stringify(dataTambahan),
           existing.id,
           org.id
         ]
@@ -533,6 +707,7 @@ router.post('/iuran', async (req, res, next) => {
     const kategori = String(req.body?.kategori || '').trim();
     const jumlah = Number(req.body?.jumlah);
     const tanggalBayar = String(req.body?.tanggal_bayar || todayIso()).trim();
+    const propertiIdRaw = req.body?.properti_id ? String(req.body.properti_id).trim() : '';
 
     if (!kategori || !Number.isFinite(jumlah) || jumlah <= 0) {
       return res.status(400).json({ error: 'Kategori dan nominal pemasukan (> 0) wajib diisi.' });
@@ -542,6 +717,9 @@ router.post('/iuran', async (req, res, next) => {
     }
     if (tahunNum !== null && (!Number.isInteger(tahunNum) || tahunNum < 2000 || tahunNum > 2100)) {
       return res.status(400).json({ error: 'Tahun periode harus antara 2000 sampai 2100.' });
+    }
+    if (propertiIdRaw && !isUuid(propertiIdRaw)) {
+      return res.status(400).json({ error: 'Format properti_id tidak valid.' });
     }
 
     const result = await withTransaction(async (client) => {
@@ -553,6 +731,7 @@ router.post('/iuran', async (req, res, next) => {
       }
 
       let wargaId = null;
+      let propertiId = null;
       let kodeWarga = 'EXTERNAL';
       let namaPembayar = namaPembayarRaw;
 
@@ -562,6 +741,29 @@ router.post('/iuran', async (req, res, next) => {
           wargaId = warga.id;
           kodeWarga = warga.kode_warga;
           if (!namaPembayar) namaPembayar = warga.nama_lengkap;
+
+          if (propertiIdRaw) {
+            const propCheck = await client.query(
+              `SELECT id FROM properti WHERE id = $1::uuid AND organisasi_id = $2 LIMIT 1`,
+              [propertiIdRaw, org.id]
+            );
+            if (propCheck.rows.length === 0) {
+              const err = new Error('Properti tidak ditemukan.');
+              err.status = 404;
+              throw err;
+            }
+            propertiId = propCheck.rows[0].id;
+          } else if (warga.kartu_keluarga_id) {
+            const propRes = await client.query(
+              `SELECT pp.properti_id
+               FROM penghuni_properti pp
+               WHERE pp.kartu_keluarga_id = $1
+               ORDER BY pp.aktif DESC, pp.tanggal_mulai DESC, pp.dibuat_pada DESC
+               LIMIT 1`,
+              [warga.kartu_keluarga_id]
+            );
+            propertiId = propRes.rows[0]?.properti_id || null;
+          }
         }
       }
 
@@ -570,16 +772,17 @@ router.post('/iuran', async (req, res, next) => {
 
       const ins = await client.query(
         `INSERT INTO buku_kas (
-           organisasi_id, akun_kas_id, warga_id, kode_transaksi, jenis_transaksi,
+           organisasi_id, akun_kas_id, warga_id, properti_id, kode_transaksi, jenis_transaksi,
            kategori, nama_pembayar, bulan_periode, tahun_periode, nominal,
            tanggal_transaksi, keterangan, dicatat_oleh
          )
-         VALUES ($1, $2, $3, $4, 'PEMASUKAN', $5, $6, $7::smallint, $8::smallint, $9, $10::date, $11, $12)
-         RETURNING id, kode_transaksi, warga_id, nama_pembayar, bulan_periode, tahun_periode, kategori, nominal, tanggal_transaksi`,
+         VALUES ($1, $2, $3, $4, $5, 'PEMASUKAN', $6, $7, $8::smallint, $9::smallint, $10, $11::date, $12, $13)
+         RETURNING id, kode_transaksi, warga_id, properti_id, nama_pembayar, bulan_periode, tahun_periode, kategori, nominal, tanggal_transaksi`,
         [
           org.id,
           defaultAkunKas.id,
           wargaId,
+          propertiId,
           kodeTransaksi,
           kategori,
           namaPembayar || 'Umum',
@@ -1525,6 +1728,445 @@ router.patch('/settings/ui', requireSuperAdmin, async (req, res, next) => {
     });
 
     return res.json({ setting_ui: settingUi });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// =============================================================================
+// 10. MASTER PROPERTI, GANTI PENGHUNI, KOSONGKAN RUMAH & RIWAYAT HUNIAN
+// =============================================================================
+
+router.get('/admin/properti', async (req, res, next) => {
+  try {
+    const statusRaw = String(req.query?.status || 'SEMUA').trim().toUpperCase();
+    const blokFilter = String(req.query?.blok || '').trim().toUpperCase();
+    const qFilter = String(req.query?.q || '').trim().toLowerCase();
+
+    if (!VALID_PROPERTI_STATUS_FILTER.has(statusRaw)) {
+      return res.status(400).json({
+        error: 'Filter status tidak valid. Gunakan SEMUA, DIHUNI_PEMILIK, DISEWAKAN, KOSONG, atau FASUM.'
+      });
+    }
+
+    const { org } = await resolveDefaultOrg();
+    const propRes = await query(
+      `SELECT *
+       FROM v_ringkasan_properti_hunian
+       WHERE organisasi_id = $1
+       ORDER BY blok ASC NULLS LAST, nomor_rumah ASC`,
+      [org.id]
+    );
+
+    const allProperti = propRes.rows.map(mapPropertiHunianDto);
+    // Ringkasan demografi selalu dihitung dari seluruh properti aktif organisasi agar kartu metrik akurat
+    const ringkasan_demografi = computeRingkasanDemografi(allProperti);
+
+    const filtered = allProperti.filter((p) => {
+      if (statusRaw !== 'SEMUA') {
+        if (statusRaw === 'FASUM') {
+          if (p.jenis_properti !== 'FASUM') return false;
+        } else if (p.jenis_properti === 'FASUM' || p.status_hunian !== statusRaw) {
+          return false;
+        }
+      }
+      if (blokFilter && String(p.blok || '').toUpperCase() !== blokFilter) {
+        return false;
+      }
+      if (qFilter) {
+        const haystack = [
+          p.nomor_rumah,
+          p.blok,
+          p.nama_kepala_keluarga,
+          p.nomor_kk,
+          p.id_warga,
+          p.no_hp,
+          p.catatan_kependudukan
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(qFilter)) return false;
+      }
+      return true;
+    });
+
+    return res.json({
+      properti: filtered,
+      ringkasan_demografi
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/admin/properti/:id/ganti-penghuni', async (req, res, next) => {
+  try {
+    const propertiId = String(req.params.id || '').trim();
+    if (!isUuid(propertiId)) {
+      return res.status(400).json({ error: 'ID properti tidak valid.' });
+    }
+
+    const nama = String(req.body?.nama || '').trim();
+    const noKkRaw = String(req.body?.no_kk || '').trim();
+    const nik = normalizeOptionalValue(req.body?.nik);
+    const noHp = normalizeOptionalValue(req.body?.no_hp);
+    const jenisKelaminDb = mapGenderToDb(req.body?.jenis_kelamin);
+    const jenisHubungan = normalizeJenisHubungan(req.body?.jenis_hubungan, 'PENYEWA');
+    const tanggalMasuk = String(req.body?.tanggal_masuk || todayIso()).trim();
+    const kategoriIuranDb = mapKategoriIuranToDb(req.body?.kategori_iuran);
+    const rawKeteranganIuran = normalizeOptionalValue(req.body?.keterangan_iuran);
+    const keteranganIuran = rawKeteranganIuran ? rawKeteranganIuran.slice(0, 120) : null;
+
+    if (!nama) {
+      return res.status(400).json({ error: 'Nama kepala keluarga wajib diisi.' });
+    }
+    if (!jenisHubungan) {
+      return res.status(400).json({
+        error: 'Jenis hubungan hunian tidak valid. Gunakan PEMILIK, PENYEWA, atau MENUMPANG.'
+      });
+    }
+    if (!jenisKelaminDb) {
+      return res.status(400).json({ error: 'Jenis kelamin tidak valid.' });
+    }
+    if (!isValidIsoDate(tanggalMasuk)) {
+      return res.status(400).json({ error: 'Format tanggal_masuk harus YYYY-MM-DD yang valid.' });
+    }
+    if (noKkRaw.length > 20) {
+      return res.status(400).json({ error: 'Nomor KK maksimal 20 karakter.' });
+    }
+    const lengthError = getWargaLengthError({ noRumah: '', nik, noHp });
+    if (lengthError) {
+      return res.status(400).json({ error: lengthError });
+    }
+
+    const { dataTambahan, error: demoError } = parseDemografiPayload(req.body, null);
+    if (demoError) {
+      return res.status(400).json({ error: demoError });
+    }
+
+    const statusTinggalDb = req.body?.status_tinggal
+      ? mapTinggalToDb(req.body.status_tinggal)
+      : jenisHubungan === 'PEMILIK'
+        ? 'TETAP'
+        : jenisHubungan === 'PENYEWA'
+          ? 'KONTRAK'
+          : 'DOMISILI';
+
+    const result = await withTransaction(async (client) => {
+      const { org } = await resolveDefaultOrg(client);
+
+      const propRes = await client.query(
+        `SELECT id, blok, nomor_rumah, jenis_properti, status_hunian
+         FROM properti
+         WHERE id = $1::uuid AND organisasi_id = $2 AND aktif = TRUE
+         FOR UPDATE`,
+        [propertiId, org.id]
+      );
+      if (propRes.rows.length === 0) {
+        const err = new Error('Properti tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+      const prop = propRes.rows[0];
+      if (prop.jenis_properti === 'FASUM') {
+        const err = new Error('Properti Fasum tidak dapat memiliki penghuni.');
+        err.status = 400;
+        throw err;
+      }
+
+      const activeOccRes = await client.query(
+        `SELECT id, kartu_keluarga_id
+         FROM penghuni_properti
+         WHERE properti_id = $1 AND aktif = TRUE
+         FOR UPDATE`,
+        [prop.id]
+      );
+
+      let archivedWargaCount = 0;
+      if (activeOccRes.rows.length > 0) {
+        const oldKkIds = [...new Set(activeOccRes.rows.map((r) => r.kartu_keluarga_id))];
+        const archRes = await client.query(
+          `UPDATE warga
+           SET status_warga = 'PINDAH'
+           WHERE organisasi_id = $1
+             AND kartu_keluarga_id = ANY($2::uuid[])
+             AND status_warga = 'AKTIF'`,
+          [org.id, oldKkIds]
+        );
+        archivedWargaCount = archRes.rowCount || 0;
+
+        await client.query(
+          `UPDATE penghuni_properti
+           SET aktif = FALSE,
+               tanggal_selesai = GREATEST(tanggal_mulai, $2::date)
+           WHERE properti_id = $1 AND aktif = TRUE`,
+          [prop.id, tanggalMasuk]
+        );
+      }
+
+      let cleanKk = noKkRaw;
+      if (!cleanKk) {
+        cleanKk = `KK-AUTO-${crypto.randomBytes(5).toString('hex').toUpperCase()}`.slice(0, 20);
+      }
+      const statusKependudukan = statusTinggalDb === 'TETAP' ? 'WARGA_TETAP' : 'DOMISILI';
+
+      let kkId;
+      if (noKkRaw) {
+        const existingKk = await client.query(
+          `SELECT id FROM kartu_keluarga WHERE organisasi_id = $1 AND nomor_kk = $2 LIMIT 1`,
+          [org.id, cleanKk]
+        );
+        kkId = existingKk.rows[0]?.id;
+      }
+      if (!kkId) {
+        const insKk = await client.query(
+          `INSERT INTO kartu_keluarga (organisasi_id, nomor_kk, status_kependudukan, aktif)
+           VALUES ($1, $2, $3, TRUE)
+           RETURNING id`,
+          [org.id, cleanKk, statusKependudukan]
+        );
+        kkId = insKk.rows[0].id;
+      }
+
+      const kodeWarga = await generateNextKode(client, 'warga', 'W', org.id, 3);
+      const insWarga = await client.query(
+        `INSERT INTO warga (
+           organisasi_id, kartu_keluarga_id, kode_warga, nik, nama_lengkap,
+           jenis_kelamin, hubungan_keluarga, nomor_hp, status_tinggal,
+           status_warga, kategori_iuran, keterangan_iuran, data_tambahan
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, 'KEPALA_KELUARGA', $7, $8, 'AKTIF', $9, $10, $11::jsonb)
+         RETURNING id`,
+        [
+          org.id,
+          kkId,
+          kodeWarga,
+          nik,
+          nama,
+          jenisKelaminDb,
+          noHp,
+          statusTinggalDb,
+          kategoriIuranDb,
+          keteranganIuran,
+          JSON.stringify(dataTambahan)
+        ]
+      );
+
+      await client.query(
+        `INSERT INTO penghuni_properti (
+           properti_id, kartu_keluarga_id, jenis_hubungan, tanggal_mulai, aktif
+         )
+         VALUES ($1, $2, $3, $4::date, TRUE)`,
+        [prop.id, kkId, jenisHubungan, tanggalMasuk]
+      );
+
+      const nextStatusHunian = jenisHubungan === 'PEMILIK' ? 'DIHUNI_PEMILIK' : 'DISEWAKAN';
+      await client.query(
+        `UPDATE properti
+         SET status_hunian = $1
+         WHERE id = $2 AND organisasi_id = $3`,
+        [nextStatusHunian, prop.id, org.id]
+      );
+
+      const [updatedPropRes, fullWarga] = await Promise.all([
+        client.query(
+          `SELECT *
+           FROM v_ringkasan_properti_hunian
+           WHERE organisasi_id = $1 AND properti_id = $2::uuid
+           LIMIT 1`,
+          [org.id, prop.id]
+        ),
+        fetchWargaByIdOrCode(client, org.id, insWarga.rows[0].id)
+      ]);
+
+      return {
+        message: 'Penghuni berhasil diperbarui',
+        properti: mapPropertiHunianDto(updatedPropRes.rows[0]),
+        warga: mapWargaDto(fullWarga),
+        archived_warga_count: archivedWargaCount
+      };
+    });
+
+    return res.status(201).json(result);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/admin/properti/:id/kosongkan', async (req, res, next) => {
+  try {
+    const propertiId = String(req.params.id || '').trim();
+    if (!isUuid(propertiId)) {
+      return res.status(400).json({ error: 'ID properti tidak valid.' });
+    }
+
+    const tanggalKeluar = String(req.body?.tanggal_keluar || todayIso()).trim();
+    if (!isValidIsoDate(tanggalKeluar)) {
+      return res.status(400).json({ error: 'Format tanggal_keluar harus YYYY-MM-DD yang valid.' });
+    }
+
+    const result = await withTransaction(async (client) => {
+      const { org } = await resolveDefaultOrg(client);
+
+      const propRes = await client.query(
+        `SELECT id, blok, nomor_rumah, jenis_properti, status_hunian
+         FROM properti
+         WHERE id = $1::uuid AND organisasi_id = $2 AND aktif = TRUE
+         FOR UPDATE`,
+        [propertiId, org.id]
+      );
+      if (propRes.rows.length === 0) {
+        const err = new Error('Properti tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+      const prop = propRes.rows[0];
+      if (prop.jenis_properti === 'FASUM') {
+        const err = new Error('Properti Fasum tidak dapat dikosongkan.');
+        err.status = 400;
+        throw err;
+      }
+
+      const activeOccRes = await client.query(
+        `SELECT id, kartu_keluarga_id
+         FROM penghuni_properti
+         WHERE properti_id = $1 AND aktif = TRUE
+         FOR UPDATE`,
+        [prop.id]
+      );
+
+      if (activeOccRes.rows.length === 0 && prop.status_hunian === 'KOSONG') {
+        const err = new Error('Rumah sudah dalam status kosong.');
+        err.status = 409;
+        throw err;
+      }
+
+      let archivedWargaCount = 0;
+      if (activeOccRes.rows.length > 0) {
+        const oldKkIds = [...new Set(activeOccRes.rows.map((r) => r.kartu_keluarga_id))];
+        const archRes = await client.query(
+          `UPDATE warga
+           SET status_warga = 'PINDAH'
+           WHERE organisasi_id = $1
+             AND kartu_keluarga_id = ANY($2::uuid[])
+             AND status_warga = 'AKTIF'`,
+          [org.id, oldKkIds]
+        );
+        archivedWargaCount = archRes.rowCount || 0;
+
+        await client.query(
+          `UPDATE penghuni_properti
+           SET aktif = FALSE,
+               tanggal_selesai = GREATEST(tanggal_mulai, $2::date)
+           WHERE properti_id = $1 AND aktif = TRUE`,
+          [prop.id, tanggalKeluar]
+        );
+      }
+
+      await client.query(
+        `UPDATE properti
+         SET status_hunian = 'KOSONG'
+         WHERE id = $1 AND organisasi_id = $2`,
+        [prop.id, org.id]
+      );
+
+      const updatedPropRes = await client.query(
+        `SELECT *
+         FROM v_ringkasan_properti_hunian
+         WHERE organisasi_id = $1 AND properti_id = $2::uuid
+         LIMIT 1`,
+        [org.id, prop.id]
+      );
+
+      return {
+        message: 'Rumah berhasil dikosongkan',
+        properti: mapPropertiHunianDto(updatedPropRes.rows[0]),
+        archived_warga_count: archivedWargaCount
+      };
+    });
+
+    return res.json(result);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get('/admin/properti/:id/riwayat', async (req, res, next) => {
+  try {
+    const propertiId = String(req.params.id || '').trim();
+    if (!isUuid(propertiId)) {
+      return res.status(400).json({ error: 'ID properti tidak valid.' });
+    }
+
+    const { org } = await resolveDefaultOrg();
+    const propRes = await query(
+      `SELECT
+         id AS properti_id,
+         blok,
+         nomor_rumah,
+         jenis_properti,
+         status_hunian
+       FROM properti
+       WHERE id = $1::uuid AND organisasi_id = $2
+       LIMIT 1`,
+      [propertiId, org.id]
+    );
+    if (propRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Properti tidak ditemukan.' });
+    }
+
+    const riwayatRes = await query(
+      `SELECT
+         pp.id AS penghuni_properti_id,
+         pp.kartu_keluarga_id,
+         kk.nomor_kk,
+         pp.jenis_hubungan,
+         pp.tanggal_mulai,
+         pp.tanggal_selesai,
+         pp.aktif,
+         w.id AS warga_id,
+         w.kode_warga,
+         w.nama_lengkap AS nama_kepala_keluarga,
+         w.nomor_hp,
+         w.status_tinggal,
+         w.status_warga,
+         w.data_tambahan
+       FROM penghuni_properti pp
+       INNER JOIN kartu_keluarga kk ON kk.id = pp.kartu_keluarga_id
+       LEFT JOIN LATERAL (
+         SELECT
+           w_inner.id,
+           w_inner.kode_warga,
+           w_inner.nama_lengkap,
+           w_inner.nomor_hp,
+           w_inner.status_tinggal,
+           w_inner.status_warga,
+           w_inner.data_tambahan
+         FROM warga w_inner
+         WHERE w_inner.kartu_keluarga_id = pp.kartu_keluarga_id
+           AND w_inner.organisasi_id = $2
+         ORDER BY
+           (w_inner.hubungan_keluarga = 'KEPALA_KELUARGA') DESC,
+           (w_inner.status_warga = 'AKTIF') DESC,
+           w_inner.dibuat_pada ASC
+         LIMIT 1
+       ) w ON TRUE
+       WHERE pp.properti_id = $1::uuid
+       ORDER BY pp.aktif DESC, pp.tanggal_mulai DESC, pp.dibuat_pada DESC`,
+      [propertiId, org.id]
+    );
+
+    const p = propRes.rows[0];
+    return res.json({
+      properti: {
+        properti_id: p.properti_id,
+        blok: p.blok || '',
+        nomor_rumah: p.nomor_rumah || '',
+        jenis_properti: p.jenis_properti || 'RUMAH_TINGGAL',
+        status_hunian: p.status_hunian || 'KOSONG'
+      },
+      riwayat: riwayatRes.rows.map(mapRiwayatPenghuniDto)
+    });
   } catch (err) {
     return next(err);
   }

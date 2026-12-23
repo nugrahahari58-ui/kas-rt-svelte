@@ -421,11 +421,44 @@ export function mapSettingsDto(org, defaultJenisIuran) {
   };
 }
 
+function toNonNegativeInt(val) {
+  const n = Number(val);
+  return Number.isInteger(n) && n >= 0 ? n : 0;
+}
+
+export function parseDemografiData(dataTambahan) {
+  const src =
+    dataTambahan && typeof dataTambahan === 'object' && !Array.isArray(dataTambahan)
+      ? dataTambahan
+      : {};
+  const pria = toNonNegativeInt(src.pria);
+  const wanita = toNonNegativeInt(src.wanita);
+  const anak_l = toNonNegativeInt(src.anak_l);
+  const anak_p = toNonNegativeInt(src.anak_p);
+  const sum = pria + wanita + anak_l + anak_p;
+  const jumlah_jiwa = sum > 0 ? sum : toNonNegativeInt(src.jumlah_jiwa);
+  const catatan_kependudukan =
+    typeof src.catatan_kependudukan === 'string' ? src.catatan_kependudukan : '';
+
+  return {
+    pria,
+    wanita,
+    anak_l,
+    anak_p,
+    jumlah_jiwa,
+    catatan_kependudukan
+  };
+}
+
+export const buildDemografiFromDataTambahan = parseDemografiData;
+
 export function mapWargaDto(row) {
   const kategoriIuranUi = mapKategoriIuranToUi(row.kategori_iuran);
+  const demo = parseDemografiData(row.data_tambahan);
   return {
     id: row.id,
     id_warga: row.kode_warga,
+    properti_id: row.properti_id || null,
     no_kk: row.nomor_kk || '',
     nik: row.nik || '',
     nama: row.nama_lengkap,
@@ -440,7 +473,134 @@ export function mapWargaDto(row) {
     status_warga: mapStatusWargaToUi(row.status_warga),
     kategori_iuran: kategoriIuranUi,
     keterangan_iuran: row.keterangan_iuran || '',
-    wajib_iuran: kategoriIuranUi === 'Aktif'
+    wajib_iuran: kategoriIuranUi === 'Aktif',
+    pria: demo.pria,
+    wanita: demo.wanita,
+    anak_l: demo.anak_l,
+    anak_p: demo.anak_p,
+    jumlah_jiwa: demo.jumlah_jiwa,
+    catatan_kependudukan: demo.catatan_kependudukan
+  };
+}
+
+export function mapPropertiHunianDto(row) {
+  const demo = parseDemografiData(row.data_tambahan);
+  const hasWarga = Boolean(row.warga_id);
+  return {
+    properti_id: row.properti_id,
+    blok: row.blok || '',
+    nomor_rumah: row.nomor_rumah || '',
+    jenis_properti: row.jenis_properti || 'RUMAH_TINGGAL',
+    status_hunian: row.status_hunian || 'KOSONG',
+    atribut_tambahan:
+      row.atribut_tambahan &&
+      typeof row.atribut_tambahan === 'object' &&
+      !Array.isArray(row.atribut_tambahan)
+        ? row.atribut_tambahan
+        : {},
+    penghuni_properti_id: row.penghuni_properti_id || null,
+    jenis_hubungan: row.jenis_hubungan || null,
+    tanggal_mulai_huni: formatDateOnly(row.tanggal_mulai_huni),
+    kartu_keluarga_id: row.kartu_keluarga_id || null,
+    nomor_kk: row.nomor_kk || '',
+    warga_id: row.warga_id || null,
+    id_warga: row.kode_warga || '',
+    nama_kepala_keluarga: row.nama_kepala_keluarga || '',
+    jenis_kelamin: hasWarga && row.jenis_kelamin ? mapGenderToUi(row.jenis_kelamin) : '',
+    no_hp: row.nomor_hp || '',
+    status_tinggal: hasWarga && row.status_tinggal ? mapTinggalToUi(row.status_tinggal) : '',
+    status_warga: hasWarga && row.status_warga ? mapStatusWargaToUi(row.status_warga) : '',
+    kategori_iuran: hasWarga && row.kategori_iuran ? mapKategoriIuranToUi(row.kategori_iuran) : '',
+    keterangan_iuran: row.keterangan_iuran || '',
+    pria: demo.pria,
+    wanita: demo.wanita,
+    anak_l: demo.anak_l,
+    anak_p: demo.anak_p,
+    jumlah_jiwa: demo.jumlah_jiwa,
+    catatan_kependudukan: demo.catatan_kependudukan,
+    jumlah_riwayat_penghuni: Number(row.jumlah_riwayat_penghuni || 0)
+  };
+}
+
+export function computeRingkasanDemografi(propertiRows) {
+  const rows = Array.isArray(propertiRows) ? propertiRows : [];
+  const summary = {
+    total_properti: rows.length,
+    total_rumah: 0,
+    total_fasum: 0,
+    kk_aktif: 0,
+    dihuni_pemilik: 0,
+    disewakan: 0,
+    kosong: 0,
+    total_jiwa: 0,
+    total_pria: 0,
+    total_wanita: 0,
+    total_anak_l: 0,
+    total_anak_p: 0
+  };
+
+  for (const row of rows) {
+    const isFasum = row.jenis_properti === 'FASUM';
+    if (isFasum) {
+      summary.total_fasum += 1;
+    } else {
+      summary.total_rumah += 1;
+      if (row.status_hunian === 'DIHUNI_PEMILIK') {
+        summary.dihuni_pemilik += 1;
+      } else if (row.status_hunian === 'DISEWAKAN') {
+        summary.disewakan += 1;
+      } else if (row.status_hunian === 'KOSONG') {
+        summary.kosong += 1;
+      }
+      if (row.kartu_keluarga_id) {
+        summary.kk_aktif += 1;
+      }
+    }
+
+    const demo =
+      typeof row.jumlah_jiwa === 'number'
+        ? {
+            pria: toNonNegativeInt(row.pria),
+            wanita: toNonNegativeInt(row.wanita),
+            anak_l: toNonNegativeInt(row.anak_l),
+            anak_p: toNonNegativeInt(row.anak_p),
+            jumlah_jiwa: toNonNegativeInt(row.jumlah_jiwa)
+          }
+        : parseDemografiData(row.data_tambahan);
+
+    summary.total_jiwa += demo.jumlah_jiwa;
+    summary.total_pria += demo.pria;
+    summary.total_wanita += demo.wanita;
+    summary.total_anak_l += demo.anak_l;
+    summary.total_anak_p += demo.anak_p;
+  }
+
+  return summary;
+}
+
+export function mapRiwayatPenghuniDto(row) {
+  const demo = parseDemografiData(row.data_tambahan);
+  const hasWarga = Boolean(row.warga_id);
+  return {
+    penghuni_properti_id: row.penghuni_properti_id,
+    kartu_keluarga_id: row.kartu_keluarga_id,
+    nomor_kk: row.nomor_kk || '',
+    jenis_hubungan: row.jenis_hubungan || 'PEMILIK',
+    tanggal_mulai: formatDateOnly(row.tanggal_mulai),
+    tanggal_selesai: row.tanggal_selesai ? formatDateOnly(row.tanggal_selesai) : null,
+    aktif: Boolean(row.aktif),
+    warga_id: row.warga_id || null,
+    id_warga: row.kode_warga || '',
+    nama_kepala_keluarga: row.nama_kepala_keluarga || '',
+    no_hp: row.nomor_hp || '',
+    status_tinggal: hasWarga && row.status_tinggal ? mapTinggalToUi(row.status_tinggal) : '',
+    status_warga: hasWarga && row.status_warga ? mapStatusWargaToUi(row.status_warga) : '',
+    pria: demo.pria,
+    wanita: demo.wanita,
+    anak_l: demo.anak_l,
+    anak_p: demo.anak_p,
+    jumlah_jiwa: demo.jumlah_jiwa,
+    catatan_kependudukan: demo.catatan_kependudukan
   };
 }
 

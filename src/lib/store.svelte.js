@@ -4,6 +4,7 @@ import {
   fetchAdminBootstrap,
   fetchMe,
   fetchPublicBootstrap,
+  getAdminProperti,
   getAuthToken,
   setUnauthorizedHandler
 } from './api.js';
@@ -47,6 +48,72 @@ export function normalizeSettingUi(raw) {
     visible_card_arus_kas: typeof src.visible_card_arus_kas === 'boolean' ? src.visible_card_arus_kas : true
   };
 }
+
+export const DEFAULT_RINGKASAN_DEMOGRAFI = {
+  total_properti: 0,
+  total_rumah: 0,
+  total_fasum: 0,
+  kk_aktif: 0,
+  dihuni_pemilik: 0,
+  disewakan: 0,
+  kosong: 0,
+  total_jiwa: 0,
+  total_pria: 0,
+  total_wanita: 0,
+  total_anak_l: 0,
+  total_anak_p: 0
+};
+
+export function normalizeRingkasanDemografi(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    total_properti: Number(raw.total_properti ?? 0),
+    total_rumah: Number(raw.total_rumah ?? 0),
+    total_fasum: Number(raw.total_fasum ?? 0),
+    kk_aktif: Number(raw.kk_aktif ?? 0),
+    dihuni_pemilik: Number(raw.dihuni_pemilik ?? 0),
+    disewakan: Number(raw.disewakan ?? 0),
+    kosong: Number(raw.kosong ?? 0),
+    total_jiwa: Number(raw.total_jiwa ?? 0),
+    total_pria: Number(raw.total_pria ?? 0),
+    total_wanita: Number(raw.total_wanita ?? 0),
+    total_anak_l: Number(raw.total_anak_l ?? 0),
+    total_anak_p: Number(raw.total_anak_p ?? 0)
+  };
+}
+
+export const STATUS_HUNIAN_META = {
+  DIHUNI_PEMILIK: {
+    label: 'Milik Sendiri',
+    shortLabel: 'Milik Sendiri',
+    badgeClass: 'ap-badge-success',
+    icon: 'fa-house-user'
+  },
+  DISEWAKAN: {
+    label: 'Sewa / Kontrak',
+    shortLabel: 'Sewa',
+    badgeClass: 'ap-badge-info',
+    icon: 'fa-key'
+  },
+  KOSONG: {
+    label: 'Kosong',
+    shortLabel: 'Kosong',
+    badgeClass: 'ap-badge-warning',
+    icon: 'fa-house-circle-xmark'
+  },
+  FASUM: {
+    label: 'Fasum',
+    shortLabel: 'Fasum',
+    badgeClass: 'ap-badge-indigo',
+    icon: 'fa-building-columns'
+  }
+};
+
+export const JENIS_HUBUNGAN_OPTIONS = [
+  { value: 'PEMILIK', label: 'Pemilik (Milik Sendiri)', defaultStatusTinggal: 'Tetap' },
+  { value: 'PENYEWA', label: 'Penyewa (Kontrak / Sewa)', defaultStatusTinggal: 'Kontrak' },
+  { value: 'MENUMPANG', label: 'Menumpang / Domisili', defaultStatusTinggal: 'Domisili' }
+];
 
 function loadThemePrefs() {
   if (!browser) return { theme: 'light', accent: 'royal' };
@@ -118,6 +185,8 @@ export const appState = $state({
     perempuan: 0
   },
   warga: [],
+  properti: [],
+  ringkasan_demografi: null,
   iuran: [],
   ceklistTanpaKas: [],
   kasKeluar: [],
@@ -190,6 +259,8 @@ function applyBootstrapPayload(data, includeAdmin = false) {
 
   if (includeAdmin) {
     appState.warga = Array.isArray(data.warga) ? data.warga : [];
+    appState.properti = Array.isArray(data.properti) ? data.properti : [];
+    appState.ringkasan_demografi = normalizeRingkasanDemografi(data.ringkasan_demografi);
     appState.ceklistTanpaKas = Array.isArray(data.ceklistTanpaKas) ? data.ceklistTanpaKas : [];
     appState.permohonanSurat = Array.isArray(data.permohonanSurat) ? data.permohonanSurat : [];
     appState.peminjamanAset = Array.isArray(data.peminjamanAset) ? data.peminjamanAset : [];
@@ -197,6 +268,8 @@ function applyBootstrapPayload(data, includeAdmin = false) {
     appState.tarifIuran = Array.isArray(data.tarifIuran) ? data.tarifIuran : [];
   } else {
     appState.warga = [];
+    appState.properti = [];
+    appState.ringkasan_demografi = null;
     appState.ceklistTanpaKas = [];
     appState.permohonanSurat = [];
     appState.peminjamanAset = [];
@@ -216,6 +289,15 @@ export async function refreshAdminData() {
   const data = await fetchAdminBootstrap();
   applyBootstrapPayload(data, true);
   appState.dbError = null;
+  return data;
+}
+
+export async function refreshProperti(params = {}) {
+  const data = await getAdminProperti(params);
+  if (!params.status && !params.blok && !params.q) {
+    appState.properti = Array.isArray(data?.properti) ? data.properti : [];
+    appState.ringkasan_demografi = normalizeRingkasanDemografi(data?.ringkasan_demografi);
+  }
   return data;
 }
 
@@ -253,6 +335,8 @@ export async function logoutSession(silent = false) {
   clearAuthToken();
   appState.isLoggedIn = false;
   appState.user = null;
+  appState.properti = [];
+  appState.ringkasan_demografi = null;
   appState.ceklistTanpaKas = [];
   appState.mobileSidebarOpen = false;
   uiState.showCommandPalette = false;

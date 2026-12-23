@@ -37,3 +37,4 @@ graphify-out/
 # Local citizen data (privacy - keep local only)
 database/06_import_warga_excel.sql
 database/07_kategori_iuran_dan_rekap_55_warga.sql
+database/09_sinkronisasi_rekap_penduduk_excel.sql

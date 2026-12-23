@@ -162,6 +162,38 @@ export function deleteWarga(id) {
   });
 }
 
+// Master Properti & Hunian
+export function getAdminProperti(params = {}) {
+  const query = new URLSearchParams();
+  if (params.status) query.set('status', params.status);
+  if (params.blok) query.set('blok', params.blok);
+  if (params.q) query.set('q', params.q);
+  const qs = query.toString();
+  return apiRequest(`/admin/properti${qs ? `?${qs}` : ''}`, { auth: true });
+}
+
+export function gantiPenghuniProperti(propertiId, payload) {
+  return apiRequest(`/admin/properti/${encodeURIComponent(propertiId)}/ganti-penghuni`, {
+    method: 'POST',
+    body: payload,
+    auth: true
+  });
+}
+
+export function kosongkanProperti(propertiId, payload = {}) {
+  return apiRequest(`/admin/properti/${encodeURIComponent(propertiId)}/kosongkan`, {
+    method: 'POST',
+    body: payload,
+    auth: true
+  });
+}
+
+export function getRiwayatProperti(propertiId) {
+  return apiRequest(`/admin/properti/${encodeURIComponent(propertiId)}/riwayat`, {
+    auth: true
+  });
+}
+
 // Arus Kas & Ceklist Iuran
 export function createIuran(payload) {
   return apiRequest('/iuran', {

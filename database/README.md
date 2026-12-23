@@ -14,14 +14,16 @@ Jalankan skrip secara berurutan pada database `db_perumahan`:
 4. `04_tarif_iuran.sql` — Menambahkan tabel master **`tarif_iuran`** (`berlaku_mulai` / `from_date` – `berlaku_sampai` / `to_date`), kolom `tagihan.tarif_iuran_id`, trigger anti-bentrok tanggal (`fn_cek_overlap_tarif_iuran`), fungsi lookup tarif (`fn_get_nominal_iuran`), fungsi atomik ceklist bayar (`fn_ceklist_bayar_iuran`), 3 indeks tambahan, dan seed tarif 2025–2026.
 5. `05_warga_nullable_nik.sql` — Menjadikan `warga.nik` opsional (`NULL`), menormalisasi placeholder `nik`/`nomor_hp` menjadi `NULL`, mengganti `uq_warga_org_nik` dengan partial unique index `uq_warga_org_nik_notnull` (`WHERE nik IS NOT NULL`), serta menambahkan check constraint `ck_warga_nik_not_blank`.
 6. `06_import_warga_excel.sql` — *(Opsional/Historis)* Mengimpor 46 data awal warga dari Excel ke tabel `properti`, `kartu_keluarga`, `penghuni_properti`, dan `warga` secara idempotent.
-7. `07_kategori_iuran_dan_rekap_55_warga.sql` — Menambahkan kolom `warga.kategori_iuran` (`AKTIF`, `PENGURUS`, `TIDAK_MAMPU`, `KOSONG`) dan `warga.keterangan_iuran`, indeks `idx_warga_org_kategori_iuran`, memperbarui view `v_ceklist_iuran_tahunan` agar memfilter `kategori_iuran = 'AKTIF'`, serta menyinkronkan rekap lengkap 55 rumah (43 AKTIF, 4 PENGURUS, 1 TIDAK_MAMPU, 7 KOSONG) secara idempotent.
+7. `07_kategori_iuran_dan_rekap_55_warga.sql` — *(Gitignored / Historis)* Menambahkan kolom `warga.kategori_iuran` (`AKTIF`, `PENGURUS`, `TIDAK_MAMPU`, `KOSONG`) dan `warga.keterangan_iuran`, indeks `idx_warga_org_kategori_iuran`, memperbarui view `v_ceklist_iuran_tahunan`, serta menyinkronkan rekap awal 55 rumah.
+8. `08_evolusi_properti_dan_hunian.sql` — *(Tracked di Git, bebas PII)* Menambahkan kolom nullable `buku_kas.properti_id` (FK → `properti.id`), indeks komposit `idx_buku_kas_org_properti_iuran` & `idx_penghuni_properti_properti_aktif`, backfill `buku_kas.properti_id`, memperbarui `fn_ceklist_bayar_iuran()` & `v_ceklist_iuran_tahunan` (basis properti untuk rumah kontrakan yang berganti penyewa), serta menambahkan view `v_ringkasan_properti_hunian`.
+9. `09_sinkronisasi_rekap_penduduk_excel.sql` — *(Gitignored — PII lokal)* Menyinkronkan Rekap Data Jumlah Penduduk RT 09 / RW 10 terbaru (47 KK aktif / 146 jiwa, 7 rumah kosong tanpa warga dummy, 1 FASUM Masjid Al Kautsar; total 55 properti aktif) secara idempotent & FK-safe dengan pengarsipan otomatis (`status_warga = 'PINDAH'`) bagi warga non-kanonis yang memiliki riwayat transaksi `buku_kas`.
 
 ### A. Via DBeaver (Paling Mudah)
 1. Pastikan koneksi PostgreSQL ke database `db_perumahan` sudah aktif.
 2. Buka **SQL Editor** (`Ctrl + ]`).
 3. Buka file `01_schema.sql` -> klik **Execute SQL Script** (`Alt + X`).
-4. Ulangi untuk `02_views_and_indexes.sql`, `03_seed.sql`, `04_tarif_iuran.sql`, `05_warga_nullable_nik.sql`, `06_import_warga_excel.sql` (jika diperlukan), lalu `07_kategori_iuran_dan_rekap_55_warga.sql`.
-5. Refresh panel **Tables** & **Views** untuk melihat 23 tabel + 2 view beserta deskripsi tabelnya.
+4. Ulangi untuk `02_views_and_indexes.sql`, `03_seed.sql`, `04_tarif_iuran.sql`, `05_warga_nullable_nik.sql`, `08_evolusi_properti_dan_hunian.sql`, lalu `09_sinkronisasi_rekap_penduduk_excel.sql` (lokal).
+5. Refresh panel **Tables** & **Views** untuk melihat 23 tabel + 3 views beserta deskripsi tabelnya.
 
 ### B. Via PowerShell (`psql.exe` Portabel di `C:\pgsql\bin`)
 ```powershell
@@ -33,13 +35,15 @@ C:\pgsql\bin\psql.exe -U postgres -d db_perumahan -v ON_ERROR_STOP=1 -f .\databa
 C:\pgsql\bin\psql.exe -U postgres -d db_perumahan -v ON_ERROR_STOP=1 -f .\database\05_warga_nullable_nik.sql
 C:\pgsql\bin\psql.exe -U postgres -d db_perumahan -v ON_ERROR_STOP=1 -f .\database\06_import_warga_excel.sql
 C:\pgsql\bin\psql.exe -U postgres -d db_perumahan -v ON_ERROR_STOP=1 -f .\database\07_kategori_iuran_dan_rekap_55_warga.sql
+C:\pgsql\bin\psql.exe -U postgres -d db_perumahan -v ON_ERROR_STOP=1 -f .\database\08_evolusi_properti_dan_hunian.sql
+C:\pgsql\bin\psql.exe -U postgres -d db_perumahan -v ON_ERROR_STOP=1 -f .\database\09_sinkronisasi_rekap_penduduk_excel.sql
 ```
 
 > **Catatan Keamanan Seed:** Akun demo `admin` dan `staff` pada `03_seed.sql` menggunakan **placeholder hash bcrypt** (bukan password plaintext). Saat Backend API diaktifkan nanti, pastikan hash diganti menggunakan hashing bcrypt/Argon2 asli sebelum dipakai di produksi.
 
 ---
 
-## 2. Struktur 23 Tabel & 2 Views
+## 2. Struktur 23 Tabel & 3 Views
 
 | Modul | Tabel | Fungsi Utama |
 | :--- | :--- | :--- |
@@ -52,7 +56,8 @@ C:\pgsql\bin\psql.exe -U postgres -d db_perumahan -v ON_ERROR_STOP=1 -f .\databa
 
 ### Analytical Views
 - **`v_ringkasan_kas_organisasi`**: Menghitung `saldo_awal`, `total_pemasukan`, `total_pengeluaran`, `net_transfer`, dan `saldo_berjalan` per akun kas. Transaksi `SALDO_AWAL` dipisahkan dari `PEMASUKAN` agar tidak mencampur laporan pendapatan bulan berjalan.
-- **`v_ceklist_iuran_tahunan`**: Menyediakan matriks status lunas 12 bulan (`jan`–`des`) per warga aktif wajib iuran (`kategori_iuran = 'AKTIF'`) dan tahun untuk halaman Ceklist Iuran.
+- **`v_ceklist_iuran_tahunan`**: Menyediakan matriks status lunas 12 bulan (`jan`–`des`) per warga aktif wajib iuran (`kategori_iuran = 'AKTIF'`) dan tahun untuk halaman Ceklist Iuran, mencocokkan pembayaran berdasarkan `buku_kas.properti_id` (dengan fallback `warga_id`) agar riwayat lunas rumah tetap utuh saat penyewa berganti.
+- **`v_ringkasan_properti_hunian`**: Daftar master seluruh properti aktif (termasuk `RUMAH_TINGGAL` kosong dan `FASUM`) beserta penghuni aktif, kepala keluarga, metadata demografi JSONB, dan jumlah total riwayat penghuni (`jumlah_riwayat_penghuni`).
 
 ---
 
