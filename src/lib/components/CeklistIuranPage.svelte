@@ -1,5 +1,10 @@
 <script>
-  import { ceklistBayarIuran, unceklistIuran } from '../api.js';
+  import {
+    ceklistBayarIuran,
+    ceklistBayarIuranBulk,
+    unceklistIuran,
+    unceklistIuranBulk
+  } from '../api.js';
   import {
     appState,
     formatRupiah,
@@ -7,6 +12,7 @@
     getKategoriIuranBadgeClass,
     isWajibIuran,
     MONTHS,
+    requestConfirm,
     showToast
   } from '../store.svelte.js';
 
@@ -15,6 +21,7 @@
   let modeTanpaKas = $state(false);
   let showNonWajib = $state(false);
   let busyCells = $state({});
+  let busyMonths = $state({});
 
   const years = ['2025', '2026', '2027'];
 
@@ -38,6 +45,24 @@
         String(w.keterangan_iuran || '').toLowerCase().includes(q)
     );
   });
+
+  let wajibVisibleWarga = $derived(kepalaKeluarga.filter((w) => isWajibIuran(w)));
+
+  function getMonthStats(fullMonth) {
+    const total = wajibVisibleWarga.length;
+    const unpaidWarga = [];
+    let paidCount = 0;
+    for (const w of wajibVisibleWarga) {
+      if (isPaid(w.id_warga, fullMonth)) {
+        paidCount += 1;
+      } else {
+        unpaidWarga.push(w);
+      }
+    }
+    const allPaid = total > 0 && paidCount === total;
+    const somePaid = paidCount > 0 && paidCount < total;
+    return { total, paidCount, unpaidWarga, allPaid, somePaid };
+  }
 
   function cellKey(id_warga, fullMonth) {
     return `${id_warga}-${tahun}-${fullMonth}`;
@@ -112,6 +137,96 @@
       showToast(err?.message || 'Gagal memperbarui status pembayaran iuran.', 'danger');
     } finally {
       delete busyCells[key];
+    }
+  }
+
+  function handleToggleMonth(m) {
+    if (busyMonths[m.full]) return;
+    const stats = getMonthStats(m.full);
+    if (stats.total === 0) return;
+
+    if (stats.allPaid) {
+      const targetIds = wajibVisibleWarga.map((w) => w.id_warga);
+      requestConfirm({
+        title: 'Batalkan Ceklist Semua?',
+        message: `Batalkan status lunas untuk ${stats.total} warga pada bulan ${m.full} ${tahun}?`,
+        confirmText: 'Ya, Batalkan Semua',
+        variant: 'danger',
+        onConfirm: async () => {
+          if (busyMonths[m.full]) return;
+          busyMonths[m.full] = true;
+          try {
+            const res = await unceklistIuranBulk({
+              id_warga_list: targetIds,
+              bulan: m.full,
+              tahun
+            });
+            const idSet = new Set(targetIds);
+            appState.iuran = appState.iuran.filter(
+              (tx) => !(idSet.has(tx.id_warga) && String(tx.tahun) === String(tahun) && tx.bulan === m.full)
+            );
+            appState.ceklistTanpaKas = appState.ceklistTanpaKas.filter(
+              (item) => !(idSet.has(item.id_warga) && String(item.tahun) === String(tahun) && item.bulan === m.full)
+            );
+            if (res?.ringkasanKas) appState.ringkasanKas = res.ringkasanKas;
+            showToast(`Iuran ${res?.deleted_count ?? stats.total} warga (${m.full} ${tahun}) dibatalkan.`, 'info', 2800);
+          } catch (err) {
+            showToast(err?.message || 'Gagal membatalkan ceklist iuran bulan ini.', 'danger');
+          } finally {
+            delete busyMonths[m.full];
+          }
+        }
+      });
+    } else {
+      const targetWarga = stats.unpaidWarga;
+      if (targetWarga.length === 0) return;
+      const targetIds = targetWarga.map((w) => w.id_warga);
+      const modeLabel = modeTanpaKas ? 'Tandai Lunas tanpa kas' : 'Catat Kas (sinkron ke Arus Kas)';
+      requestConfirm({
+        title: 'Ceklist Semua Iuran?',
+        message: `Tandai lunas ${targetWarga.length} warga yang belum bayar untuk bulan ${m.full} ${tahun} dengan mode ${modeLabel}?`,
+        confirmText: 'Ya, Tandai Lunas',
+        variant: 'primary',
+        onConfirm: async () => {
+          if (busyMonths[m.full]) return;
+          busyMonths[m.full] = true;
+          try {
+            const res = await ceklistBayarIuranBulk({
+              id_warga_list: targetIds,
+              bulan: m.full,
+              tahun,
+              tanpa_kas: modeTanpaKas
+            });
+            if (Array.isArray(res?.items) && res.items.length > 0) {
+              const existingKeys = new Set(appState.iuran.map((tx) => `${tx.id_warga}-${tx.tahun}-${tx.bulan}`));
+              const newItems = res.items.filter(
+                (tx) => !existingKeys.has(`${tx.id_warga}-${tx.tahun}-${tx.bulan}`)
+              );
+              if (newItems.length > 0) {
+                appState.iuran.unshift(...newItems);
+              }
+            }
+            if (Array.isArray(res?.ceklistTanpaKasItems) && res.ceklistTanpaKasItems.length > 0) {
+              const existingKeys = new Set(
+                appState.ceklistTanpaKas.map((item) => `${item.id_warga}-${item.tahun}-${item.bulan}`)
+              );
+              const newItems = res.ceklistTanpaKasItems.filter(
+                (item) => !existingKeys.has(`${item.id_warga}-${item.tahun}-${item.bulan}`)
+              );
+              if (newItems.length > 0) {
+                appState.ceklistTanpaKas.push(...newItems);
+              }
+            }
+            if (res?.ringkasanKas) appState.ringkasanKas = res.ringkasanKas;
+            const processed = res?.processed_count ?? targetWarga.length;
+            showToast(`Berhasil menandai lunas ${processed} warga (${m.full} ${tahun}).`, 'success', 2800);
+          } catch (err) {
+            showToast(err?.message || 'Gagal menandai lunas iuran bulan ini.', 'danger');
+          } finally {
+            delete busyMonths[m.full];
+          }
+        }
+      });
     }
   }
 
@@ -228,7 +343,29 @@
           <th>Lunas</th>
           <th>Sisa</th>
           {#each MONTHS as m (m.key)}
-            <th>{m.label}</th>
+            {@const stats = getMonthStats(m.full)}
+            <th class="ceklist-th-month">
+              <div class="ceklist-th-month-inner">
+                <span>{m.label}</span>
+                <input
+                  type="checkbox"
+                  class="ceklist-checkbox ceklist-checkbox-all"
+                  checked={stats.allPaid}
+                  indeterminate={stats.somePaid}
+                  disabled={stats.total === 0 || Boolean(busyMonths[m.full])}
+                  aria-label={stats.allPaid
+                    ? `Batalkan semua iuran bulan ${m.full} ${tahun}`
+                    : `Ceklist semua iuran bulan ${m.full} ${tahun}`}
+                  title={stats.allPaid
+                    ? `Batalkan semua (${stats.paidCount}/${stats.total} lunas)`
+                    : `Ceklist semua (${stats.paidCount}/${stats.total} lunas)`}
+                  onclick={(e) => {
+                    e.preventDefault();
+                    handleToggleMonth(m);
+                  }}
+                />
+              </div>
+            </th>
           {/each}
         </tr>
       </thead>
@@ -281,7 +418,7 @@
                       class="ceklist-checkbox"
                       aria-label="Iuran {w.nama} bulan {m.full} {tahun}"
                       checked={paidCell}
-                      disabled={Boolean(busyCells[cellKey(w.id_warga, m.full)])}
+                      disabled={Boolean(busyCells[cellKey(w.id_warga, m.full)]) || Boolean(busyMonths[m.full])}
                       onchange={() => toggleBayar(w, m.full)}
                     />
                     {#if paidCell}

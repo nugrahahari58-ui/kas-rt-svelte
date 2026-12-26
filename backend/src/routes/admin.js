@@ -816,6 +816,116 @@ router.post('/iuran', async (req, res, next) => {
   }
 });
 
+function parseBulkCeklistIds(rawList) {
+  if (!Array.isArray(rawList) || rawList.length === 0) return null;
+  const seen = new Set();
+  const ids = [];
+  for (const item of rawList) {
+    if (typeof item !== 'string') return null;
+    const trimmed = item.trim();
+    if (!trimmed) return null;
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      ids.push(trimmed);
+    }
+  }
+  if (ids.length === 0 || ids.length > 500) return null;
+  return ids;
+}
+
+async function getTarifIuranForPeriod(client, defaultJenisIuran, tahunNum, bulanNum) {
+  const tarifRes = await client.query(
+    `SELECT g.tarif_iuran_id, g.nominal
+     FROM fn_get_nominal_iuran($1::uuid, make_date($2::int, $3::int, 1)) g
+     LIMIT 1`,
+    [defaultJenisIuran.id, tahunNum, bulanNum]
+  );
+  const tarifIuranId = tarifRes.rows[0]?.tarif_iuran_id || null;
+  const rawNominal = Number(tarifRes.rows[0]?.nominal ?? defaultJenisIuran.nominal_standar ?? 0);
+  const nominal = Number.isFinite(rawNominal) && rawNominal > 0 ? rawNominal : 50000;
+  return { tarifIuranId, nominal };
+}
+
+async function upsertTagihanTanpaKas(client, { org, defaultJenisIuran, warga, bulanNum, tahunNum, tarifInfo }) {
+  const propRes = await client.query(
+    `SELECT pp.properti_id
+     FROM penghuni_properti pp
+     WHERE pp.kartu_keluarga_id = $1
+       AND pp.aktif = TRUE
+     ORDER BY pp.tanggal_mulai DESC, pp.dibuat_pada DESC
+     LIMIT 1`,
+    [warga.kartu_keluarga_id]
+  );
+  const propertiId = propRes.rows[0]?.properti_id || null;
+
+  const { tarifIuranId, nominal } =
+    tarifInfo || (await getTarifIuranForPeriod(client, defaultJenisIuran, tahunNum, bulanNum));
+
+  const existingTagihanRes = await client.query(
+    `SELECT id
+     FROM tagihan
+     WHERE organisasi_id = $1
+       AND jenis_iuran_id = $2
+       AND kartu_keluarga_id = $3
+       AND bulan_periode = $4::smallint
+       AND tahun_periode = $5::smallint
+       AND status <> 'DIBATALKAN'
+     LIMIT 1
+     FOR UPDATE`,
+    [org.id, defaultJenisIuran.id, warga.kartu_keluarga_id, bulanNum, tahunNum]
+  );
+
+  let tRow;
+  if (existingTagihanRes.rows.length > 0) {
+    const updRes = await client.query(
+      `UPDATE tagihan
+       SET status = 'LUNAS',
+           nominal = $1,
+           tarif_iuran_id = COALESCE($2::uuid, tarif_iuran_id),
+           properti_id = COALESCE(properti_id, $3::uuid)
+       WHERE id = $4
+       RETURNING id, bulan_periode, tahun_periode, nominal`,
+      [nominal, tarifIuranId, propertiId, existingTagihanRes.rows[0].id]
+    );
+    tRow = updRes.rows[0];
+  } else {
+    const insTagihanRes = await client.query(
+      `INSERT INTO tagihan (
+         organisasi_id, jenis_iuran_id, tarif_iuran_id, properti_id, kartu_keluarga_id,
+         bulan_periode, tahun_periode, nominal, jatuh_tempo, status
+       )
+       VALUES (
+         $1, $2, $3, $4, $5,
+         $6::smallint, $7::smallint, $8, make_date($7::int, $6::int, 10), 'LUNAS'
+       )
+       RETURNING id, bulan_periode, tahun_periode, nominal`,
+      [
+        org.id,
+        defaultJenisIuran.id,
+        tarifIuranId,
+        propertiId,
+        warga.kartu_keluarga_id,
+        bulanNum,
+        tahunNum,
+        nominal
+      ]
+    );
+    tRow = insTagihanRes.rows[0];
+  }
+
+  return {
+    tRow,
+    dto: mapCeklistTanpaKasDto({
+      id_tagihan: tRow.id,
+      warga_id: warga.id,
+      kode_warga: warga.kode_warga,
+      bulan_periode: tRow.bulan_periode,
+      tahun_periode: tRow.tahun_periode,
+      nominal: tRow.nominal
+    })
+  };
+}
+
 router.post('/iuran/ceklist', async (req, res, next) => {
   try {
     const idWargaRaw = String(req.body?.id_warga || '').trim();
@@ -871,78 +981,13 @@ router.post('/iuran/ceklist', async (req, res, next) => {
           throw err;
         }
 
-        const propRes = await client.query(
-          `SELECT pp.properti_id
-           FROM penghuni_properti pp
-           WHERE pp.kartu_keluarga_id = $1
-             AND pp.aktif = TRUE
-           ORDER BY pp.tanggal_mulai DESC, pp.dibuat_pada DESC
-           LIMIT 1`,
-          [warga.kartu_keluarga_id]
-        );
-        const propertiId = propRes.rows[0]?.properti_id || null;
-
-        const tarifRes = await client.query(
-          `SELECT g.tarif_iuran_id, g.nominal
-           FROM fn_get_nominal_iuran($1::uuid, make_date($2::int, $3::int, 1)) g
-           LIMIT 1`,
-          [defaultJenisIuran.id, tahunNum, bulanNum]
-        );
-        const tarifIuranId = tarifRes.rows[0]?.tarif_iuran_id || null;
-        const rawNominal = Number(tarifRes.rows[0]?.nominal ?? defaultJenisIuran.nominal_standar ?? 0);
-        const nominal = Number.isFinite(rawNominal) && rawNominal > 0 ? rawNominal : 50000;
-
-        const existingTagihanRes = await client.query(
-          `SELECT id
-           FROM tagihan
-           WHERE organisasi_id = $1
-             AND jenis_iuran_id = $2
-             AND kartu_keluarga_id = $3
-             AND bulan_periode = $4::smallint
-             AND tahun_periode = $5::smallint
-             AND status <> 'DIBATALKAN'
-           LIMIT 1
-           FOR UPDATE`,
-          [org.id, defaultJenisIuran.id, warga.kartu_keluarga_id, bulanNum, tahunNum]
-        );
-
-        let tRow;
-        if (existingTagihanRes.rows.length > 0) {
-          const updRes = await client.query(
-            `UPDATE tagihan
-             SET status = 'LUNAS',
-                 nominal = $1,
-                 tarif_iuran_id = COALESCE($2::uuid, tarif_iuran_id),
-                 properti_id = COALESCE(properti_id, $3::uuid)
-             WHERE id = $4
-             RETURNING id, bulan_periode, tahun_periode, nominal`,
-            [nominal, tarifIuranId, propertiId, existingTagihanRes.rows[0].id]
-          );
-          tRow = updRes.rows[0];
-        } else {
-          const insTagihanRes = await client.query(
-            `INSERT INTO tagihan (
-               organisasi_id, jenis_iuran_id, tarif_iuran_id, properti_id, kartu_keluarga_id,
-               bulan_periode, tahun_periode, nominal, jatuh_tempo, status
-             )
-             VALUES (
-               $1, $2, $3, $4, $5,
-               $6::smallint, $7::smallint, $8, make_date($7::int, $6::int, 10), 'LUNAS'
-             )
-             RETURNING id, bulan_periode, tahun_periode, nominal`,
-            [
-              org.id,
-              defaultJenisIuran.id,
-              tarifIuranId,
-              propertiId,
-              warga.kartu_keluarga_id,
-              bulanNum,
-              tahunNum,
-              nominal
-            ]
-          );
-          tRow = insTagihanRes.rows[0];
-        }
+        const { tRow, dto } = await upsertTagihanTanpaKas(client, {
+          org,
+          defaultJenisIuran,
+          warga,
+          bulanNum,
+          tahunNum
+        });
 
         const ringkasanKas = formatRingkasanForUser(
           await getRingkasanKas(client, org.id),
@@ -953,14 +998,7 @@ router.post('/iuran/ceklist', async (req, res, next) => {
 
         return {
           item: null,
-          ceklistTanpaKasItem: mapCeklistTanpaKasDto({
-            id_tagihan: tRow.id,
-            warga_id: warga.id,
-            kode_warga: warga.kode_warga,
-            bulan_periode: tRow.bulan_periode,
-            tahun_periode: tRow.tahun_periode,
-            nominal: tRow.nominal
-          }),
+          ceklistTanpaKasItem: dto,
           tanpa_kas: true,
           tarif_nominal: Number(tRow.nominal),
           ringkasanKas
@@ -1114,6 +1152,292 @@ router.delete('/iuran/ceklist', async (req, res, next) => {
         req.user
       );
       return { deleted: true, hadKas: delRes.rowCount > 0, ringkasanKas };
+    });
+
+    return res.json(result);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/iuran/ceklist/bulk', async (req, res, next) => {
+  try {
+    const idWargaList = parseBulkCeklistIds(req.body?.id_warga_list);
+    const bulanNum = bulanToNumber(req.body?.bulan);
+    const tahunNum = Number(req.body?.tahun);
+    const tanggalBayar = String(req.body?.tanggal_bayar || todayIso()).trim();
+    const tanpaKas = Boolean(req.body?.tanpa_kas);
+
+    if (
+      !idWargaList ||
+      !bulanNum ||
+      !Number.isInteger(tahunNum) ||
+      tahunNum < 2000 ||
+      tahunNum > 2100
+    ) {
+      return res.status(400).json({
+        error:
+          'id_warga_list (array non-kosong maks. 500), bulan (Januari-Desember / 1-12), dan tahun (2000-2100) wajib diisi.'
+      });
+    }
+
+    const result = await withTransaction(async (client) => {
+      const { org, defaultAkunKas, defaultJenisIuran } = await resolveDefaultOrg(client);
+      if (!defaultAkunKas || !defaultJenisIuran) {
+        const err = new Error('Akun kas atau jenis iuran default belum tersedia di database.');
+        err.status = 500;
+        throw err;
+      }
+
+      const kategoriIuran = defaultJenisIuran.nama_iuran || 'Iuran Bulanan';
+      const tarifInfo = tanpaKas
+        ? await getTarifIuranForPeriod(client, defaultJenisIuran, tahunNum, bulanNum)
+        : null;
+
+      const items = [];
+      const ceklistTanpaKasItems = [];
+      let processedCount = 0;
+      let skippedCount = 0;
+
+      for (const idWarga of idWargaList) {
+        const warga = await fetchWargaByIdOrCode(client, org.id, idWarga);
+        if (!warga) {
+          const err = new Error(`Data warga (${idWarga}) tidak ditemukan.`);
+          err.status = 404;
+          throw err;
+        }
+
+        const existingKasRes = await client.query(
+          `SELECT id
+           FROM buku_kas
+           WHERE organisasi_id = $1
+             AND warga_id = $2
+             AND jenis_transaksi = 'PEMASUKAN'
+             AND kategori = $3
+             AND bulan_periode = $4::smallint
+             AND tahun_periode = $5::smallint
+           LIMIT 1`,
+          [org.id, warga.id, kategoriIuran, bulanNum, tahunNum]
+        );
+        if (existingKasRes.rows.length > 0) {
+          skippedCount += 1;
+          continue;
+        }
+
+        if (warga.kartu_keluarga_id) {
+          const existingLunasRes = await client.query(
+            `SELECT id
+             FROM tagihan
+             WHERE organisasi_id = $1
+               AND jenis_iuran_id = $2
+               AND kartu_keluarga_id = $3
+               AND bulan_periode = $4::smallint
+               AND tahun_periode = $5::smallint
+               AND status = 'LUNAS'
+             LIMIT 1`,
+            [org.id, defaultJenisIuran.id, warga.kartu_keluarga_id, bulanNum, tahunNum]
+          );
+          if (existingLunasRes.rows.length > 0) {
+            skippedCount += 1;
+            continue;
+          }
+        }
+
+        if (tanpaKas) {
+          if (!warga.kartu_keluarga_id) {
+            const err = new Error(`Warga (${idWarga}) tidak memiliki Kartu Keluarga aktif.`);
+            err.status = 400;
+            throw err;
+          }
+          const { dto } = await upsertTagihanTanpaKas(client, {
+            org,
+            defaultJenisIuran,
+            warga,
+            bulanNum,
+            tahunNum,
+            tarifInfo
+          });
+          ceklistTanpaKasItems.push(dto);
+          processedCount += 1;
+        } else {
+          const fnRes = await client.query(
+            `SELECT * FROM fn_ceklist_bayar_iuran(
+               $1::uuid,
+               $2::uuid,
+               $3::uuid,
+               $4::uuid,
+               $5::smallint,
+               $6::smallint,
+               $7::date,
+               $8::uuid,
+               $9::varchar
+             )`,
+            [
+              org.id,
+              warga.id,
+              defaultJenisIuran.id,
+              defaultAkunKas.id,
+              bulanNum,
+              tahunNum,
+              tanggalBayar,
+              req.user.id,
+              req.user.username
+            ]
+          );
+
+          const fnRow = fnRes.rows[0];
+          const bkRes = await client.query(
+            `SELECT
+               bk.id,
+               bk.kode_transaksi,
+               bk.warga_id,
+               w.kode_warga,
+               w.nama_lengkap AS nama_warga,
+               bk.nama_pembayar,
+               bk.bulan_periode,
+               bk.tahun_periode,
+               bk.kategori,
+               bk.nominal,
+               bk.tanggal_transaksi,
+               COALESCE(u.username, $2) AS petugas
+             FROM buku_kas bk
+             LEFT JOIN warga w ON w.id = bk.warga_id
+             LEFT JOIN pengguna u ON u.id = bk.dicatat_oleh
+             WHERE bk.id = $1`,
+            [fnRow.buku_kas_id, req.user.username]
+          );
+
+          items.push(mapAdminIuranDto(bkRes.rows[0]));
+          processedCount += 1;
+        }
+      }
+
+      const ringkasanKas = formatRingkasanForUser(
+        await getRingkasanKas(client, org.id),
+        org,
+        defaultJenisIuran,
+        req.user
+      );
+
+      return {
+        items,
+        ceklistTanpaKasItems,
+        tanpa_kas: tanpaKas,
+        processed_count: processedCount,
+        skipped_count: skippedCount,
+        ringkasanKas
+      };
+    });
+
+    return res.status(201).json(result);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.delete('/iuran/ceklist/bulk', async (req, res, next) => {
+  try {
+    const hasBody = req.body && Object.keys(req.body).length > 0;
+    const src = hasBody ? req.body : req.query;
+    const rawIdList =
+      !hasBody && typeof src?.id_warga_list === 'string'
+        ? src.id_warga_list.split(',')
+        : src?.id_warga_list;
+    const idWargaList = parseBulkCeklistIds(rawIdList);
+    const bulanNum = bulanToNumber(src?.bulan);
+    const tahunNum = Number(src?.tahun);
+
+    if (
+      !idWargaList ||
+      !bulanNum ||
+      !Number.isInteger(tahunNum) ||
+      tahunNum < 2000 ||
+      tahunNum > 2100
+    ) {
+      return res.status(400).json({
+        error:
+          'id_warga_list (array non-kosong maks. 500), bulan (Januari-Desember / 1-12), dan tahun (2000-2100) wajib diisi.'
+      });
+    }
+
+    const result = await withTransaction(async (client) => {
+      const { org, defaultJenisIuran } = await resolveDefaultOrg(client);
+      const uuidList = idWargaList.filter((id) => isUuid(id));
+      const codeList = idWargaList.filter((id) => !isUuid(id));
+
+      const wargaRes = await client.query(
+        `SELECT id, kartu_keluarga_id
+         FROM warga
+         WHERE organisasi_id = $1
+           AND (
+             (cardinality($2::uuid[]) > 0 AND id = ANY($2::uuid[]))
+             OR (cardinality($3::text[]) > 0 AND kode_warga = ANY($3::text[]))
+           )`,
+        [org.id, uuidList, codeList]
+      );
+
+      if (wargaRes.rows.length === 0) {
+        const err = new Error('Data warga tidak ditemukan.');
+        err.status = 404;
+        throw err;
+      }
+
+      const wargaIds = wargaRes.rows.map((r) => r.id);
+      const kkIds = [...new Set(wargaRes.rows.map((r) => r.kartu_keluarga_id).filter(Boolean))];
+      const kategoriIuran = defaultJenisIuran?.nama_iuran || 'Iuran Bulanan';
+
+      const delRes = await client.query(
+        `DELETE FROM buku_kas
+         WHERE organisasi_id = $1
+           AND warga_id = ANY($2::uuid[])
+           AND jenis_transaksi = 'PEMASUKAN'
+           AND kategori = $3
+           AND bulan_periode = $4::smallint
+           AND tahun_periode = $5::smallint
+         RETURNING id, tagihan_id`,
+        [org.id, wargaIds, kategoriIuran, bulanNum, tahunNum]
+      );
+
+      const tagihanIds = [...new Set(delRes.rows.map((r) => r.tagihan_id).filter(Boolean))];
+      if (tagihanIds.length > 0) {
+        await client.query(
+          `UPDATE tagihan
+           SET status = 'DIBATALKAN'
+           WHERE id = ANY($1::uuid[])
+             AND status <> 'DIBATALKAN'`,
+          [tagihanIds]
+        );
+      }
+
+      let remainingTagihanCancelCount = 0;
+      if (defaultJenisIuran && kkIds.length > 0) {
+        const cancelByPeriodRes = await client.query(
+          `UPDATE tagihan
+           SET status = 'DIBATALKAN'
+           WHERE organisasi_id = $1
+             AND jenis_iuran_id = $2
+             AND kartu_keluarga_id = ANY($3::uuid[])
+             AND bulan_periode = $4::smallint
+             AND tahun_periode = $5::smallint
+             AND status <> 'DIBATALKAN'
+           RETURNING id`,
+          [org.id, defaultJenisIuran.id, kkIds, bulanNum, tahunNum]
+        );
+        remainingTagihanCancelCount += cancelByPeriodRes.rowCount;
+      }
+
+      const ringkasanKas = formatRingkasanForUser(
+        await getRingkasanKas(client, org.id),
+        org,
+        defaultJenisIuran,
+        req.user
+      );
+
+      return {
+        deleted_count: delRes.rowCount + remainingTagihanCancelCount,
+        hadKas: delRes.rowCount > 0,
+        ringkasanKas
+      };
     });
 
     return res.json(result);

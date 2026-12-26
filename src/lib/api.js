@@ -226,6 +226,22 @@ export function unceklistIuran(payload) {
   });
 }
 
+export function ceklistBayarIuranBulk(payload) {
+  return apiRequest('/iuran/ceklist/bulk', {
+    method: 'POST',
+    body: payload,
+    auth: true
+  });
+}
+
+export function unceklistIuranBulk(payload) {
+  return apiRequest('/iuran/ceklist/bulk', {
+    method: 'DELETE',
+    body: payload,
+    auth: true
+  });
+}
+
 export function createKasKeluar(payload) {
   return apiRequest('/kas-keluar', {
     method: 'POST',
