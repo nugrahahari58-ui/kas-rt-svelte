@@ -33,9 +33,24 @@
 
   let wajibIuranList = $derived(semuaKepalaKeluargaAktif.filter((w) => isWajibIuran(w)));
   let bebasIuranList = $derived(semuaKepalaKeluargaAktif.filter((w) => !isWajibIuran(w)));
+  let showPengurusBySetting = $derived(
+    Boolean(appState.settings?.setting_ui?.tampilkan_pengurus_ceklist)
+  );
+  let hiddenNonWajibCount = $derived(
+    bebasIuranList.filter((w) => !(showPengurusBySetting && getKategoriIuran(w) === 'Pengurus')).length
+  );
 
   let kepalaKeluarga = $derived.by(() => {
-    const source = showNonWajib ? semuaKepalaKeluargaAktif : wajibIuranList;
+    let source;
+    if (showNonWajib) {
+      source = semuaKepalaKeluargaAktif;
+    } else if (showPengurusBySetting) {
+      source = semuaKepalaKeluargaAktif.filter(
+        (w) => isWajibIuran(w) || getKategoriIuran(w) === 'Pengurus'
+      );
+    } else {
+      source = wajibIuranList;
+    }
     const q = search.trim().toLowerCase();
     if (!q) return source;
     return source.filter(
@@ -295,7 +310,7 @@
         </span>
       </div>
 
-      {#if bebasIuranList.length > 0}
+      {#if showNonWajib || hiddenNonWajibCount > 0}
         <button
           type="button"
           class="btn btn-sm {showNonWajib ? 'btn-soft-accent' : 'btn-surface'} px-3 py-2"

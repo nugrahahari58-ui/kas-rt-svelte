@@ -2021,37 +2021,60 @@ router.patch('/settings/visibilitas-keuangan', requireSuperAdmin, async (req, re
   }
 });
 
+const SETTING_UI_KEYS = ['visible_card_arus_kas', 'tampilkan_pengurus_ceklist'];
+
+function validateSettingUiPayload(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { error: 'Payload setting_ui harus berupa objek JSON yang valid.' };
+  }
+
+  const patch = {};
+  let providedCount = 0;
+
+  for (const key of SETTING_UI_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(payload, key) && payload[key] !== undefined) {
+      if (typeof payload[key] !== 'boolean') {
+        return { error: `Field '${key}' harus bernilai boolean (true/false).` };
+      }
+      patch[key] = payload[key];
+      providedCount += 1;
+    }
+  }
+
+  if (providedCount === 0) {
+    return {
+      error:
+        'Minimal satu field setting_ui (visible_card_arus_kas, tampilkan_pengurus_ceklist) harus disertakan.'
+    };
+  }
+
+  return { patch };
+}
+
 router.patch('/settings/ui', requireSuperAdmin, async (req, res, next) => {
   try {
-    if (
-      !req.body ||
-      typeof req.body !== 'object' ||
-      Array.isArray(req.body) ||
-      typeof req.body.visible_card_arus_kas !== 'boolean'
-    ) {
-      return res.status(400).json({
-        error: "Field 'visible_card_arus_kas' wajib bernilai boolean (true/false)."
-      });
+    const { patch, error } = validateSettingUiPayload(req.body);
+    if (error) {
+      return res.status(400).json({ error });
     }
 
-    const normalized = normalizeSettingUi({
-      visible_card_arus_kas: req.body.visible_card_arus_kas
-    });
-
-    const settingUi = await withTransaction(async (client) => {
-      const { org } = await resolveDefaultOrg(client);
+    const nextSettingUi = await withTransaction(async (client) => {
+      const { org, defaultJenisIuran } = await resolveDefaultOrg(client);
+      const current = mapSettingsDto(org, defaultJenisIuran);
+      const currentUi = normalizeSettingUi(current.setting_ui);
+      const merged = normalizeSettingUi(patch, currentUi);
 
       await client.query(
         `UPDATE organisasi
          SET pengaturan = COALESCE(pengaturan, '{}'::jsonb) || jsonb_build_object('setting_ui', $1::jsonb)
          WHERE id = $2`,
-        [JSON.stringify(normalized), org.id]
+        [JSON.stringify(merged), org.id]
       );
 
-      return normalized;
+      return merged;
     });
 
-    return res.json({ setting_ui: settingUi });
+    return res.json({ setting_ui: nextSettingUi });
   } catch (err) {
     return next(err);
   }

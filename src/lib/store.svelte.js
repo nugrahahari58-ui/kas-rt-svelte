@@ -39,13 +39,26 @@ export function normalizeVisibilitasKeuangan(raw) {
 }
 
 export const DEFAULT_SETTING_UI = {
-  visible_card_arus_kas: true
+  visible_card_arus_kas: true,
+  tampilkan_pengurus_ceklist: false
 };
 
-export function normalizeSettingUi(raw) {
+export function normalizeSettingUi(raw, fallback = DEFAULT_SETTING_UI) {
   const src = raw && typeof raw === 'object' ? raw : {};
+  const base = fallback && typeof fallback === 'object' ? fallback : DEFAULT_SETTING_UI;
   return {
-    visible_card_arus_kas: typeof src.visible_card_arus_kas === 'boolean' ? src.visible_card_arus_kas : true
+    visible_card_arus_kas:
+      typeof src.visible_card_arus_kas === 'boolean'
+        ? src.visible_card_arus_kas
+        : typeof base.visible_card_arus_kas === 'boolean'
+          ? base.visible_card_arus_kas
+          : DEFAULT_SETTING_UI.visible_card_arus_kas,
+    tampilkan_pengurus_ceklist:
+      typeof src.tampilkan_pengurus_ceklist === 'boolean'
+        ? src.tampilkan_pengurus_ceklist
+        : typeof base.tampilkan_pengurus_ceklist === 'boolean'
+          ? base.tampilkan_pengurus_ceklist
+          : DEFAULT_SETTING_UI.tampilkan_pengurus_ceklist
   };
 }
 
@@ -425,7 +438,7 @@ export function isSuperAdmin(user = appState.user) {
 }
 
 export function setSettingUi(next) {
-  appState.settings.setting_ui = normalizeSettingUi(next);
+  appState.settings.setting_ui = normalizeSettingUi(next, appState.settings.setting_ui);
 }
 
 export function formatRupiah(angka) {

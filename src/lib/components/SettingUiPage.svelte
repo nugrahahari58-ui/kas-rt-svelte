@@ -13,6 +13,7 @@
   let canManageUi = $derived(isSuperAdmin());
   let settingUi = $derived(normalizeSettingUi(appState.settings?.setting_ui));
   let visibleCardArusKas = $derived(settingUi.visible_card_arus_kas);
+  let tampilkanPengurusCeklist = $derived(settingUi.tampilkan_pengurus_ceklist);
 
   const AFFECTED_ELEMENTS = [
     {
@@ -37,26 +38,36 @@
     }
   ];
 
-  async function handleToggle(e) {
-    const nextValue = e.currentTarget.checked;
+  const TOGGLE_MESSAGES = {
+    visible_card_arus_kas: {
+      on: 'Card Arus Kas kini ditampilkan di Portal Publik.',
+      off: 'Card Arus Kas kini disembunyikan dari Portal Publik.'
+    },
+    tampilkan_pengurus_ceklist: {
+      on: 'Kepala Keluarga kategori Pengurus kini ditampilkan di Ceklist Iuran.',
+      off: 'Kepala Keluarga kategori Pengurus kini disembunyikan dari Ceklist Iuran.'
+    }
+  };
+
+  async function handleToggle(key, nextValue) {
     if (saving || !canManageUi) return;
 
-    const prevValue = visibleCardArusKas;
+    const prevValue = settingUi[key];
     saving = true;
-    setSettingUi({ visible_card_arus_kas: nextValue });
+    setSettingUi({ [key]: nextValue });
 
     try {
-      const res = await updateSettingUi({ visible_card_arus_kas: nextValue });
-      const resolved = res?.setting_ui ?? res?.settings?.setting_ui ?? { visible_card_arus_kas: nextValue };
-      setSettingUi(resolved);
-      showToast(
-        resolved.visible_card_arus_kas
-          ? 'Card Arus Kas kini ditampilkan di Portal Publik.'
-          : 'Card Arus Kas kini disembunyikan dari Portal Publik.',
-        'success'
+      const res = await updateSettingUi({ [key]: nextValue });
+      const resolved = normalizeSettingUi(
+        res?.setting_ui ?? res?.settings?.setting_ui ?? { [key]: nextValue },
+        settingUi
       );
+      setSettingUi(resolved);
+      const msg =
+        TOGGLE_MESSAGES[key]?.[resolved[key] ? 'on' : 'off'] || 'Pengaturan UI berhasil diperbarui.';
+      showToast(msg, 'success');
     } catch (err) {
-      setSettingUi({ visible_card_arus_kas: prevValue });
+      setSettingUi({ [key]: prevValue });
       showToast(err?.message || 'Gagal memperbarui pengaturan Setting UI.', 'danger');
     } finally {
       saving = false;
@@ -158,7 +169,7 @@
                   aria-label="Visible Card Arus Kas di Portal Publik"
                   checked={visibleCardArusKas}
                   disabled={saving}
-                  onchange={handleToggle}
+                  onchange={(e) => handleToggle('visible_card_arus_kas', e.currentTarget.checked)}
                 />
               </div>
             </div>
@@ -345,6 +356,82 @@
                 <span>Card Arus Keuangan Kas RT disembunyikan dari halaman publik.</span>
               </div>
             {/if}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Ceklist Iuran Admin Control Card -->
+    <div class="col-12">
+      <div class="ap-card">
+        <div class="ap-card-header flex-wrap gap-2">
+          <div class="d-flex align-items-center gap-2 min-w-0">
+            <span class="ap-kpi-icon indigo" style="width: 38px; height: 38px;">
+              <i class="fa-solid fa-list-check"></i>
+            </span>
+            <div class="min-w-0">
+              <div class="d-flex align-items-center flex-wrap gap-2">
+                <h6 class="fw-bold font-display text-ink mb-0">Ceklist Iuran Admin</h6>
+                <span class="ap-badge ap-badge-warning">Khusus Super Admin</span>
+              </div>
+              <small class="text-ink-muted d-block">
+                Atur tampilan baris warga kategori Pengurus di halaman Ceklist Iuran
+              </small>
+            </div>
+          </div>
+
+          <span class="ap-badge {tampilkanPengurusCeklist ? 'ap-badge-success' : 'ap-badge-neutral'}">
+            <i class="fa-solid {tampilkanPengurusCeklist ? 'fa-eye' : 'fa-eye-slash'}"></i>
+            {tampilkanPengurusCeklist ? 'ON — Pengurus Ditampilkan' : 'OFF — Pengurus Disembunyikan'}
+          </span>
+        </div>
+
+        <div class="ap-card-body">
+          <div class="ap-well p-3 p-sm-4">
+            <div class="d-flex align-items-start justify-content-between gap-3">
+              <div class="min-w-0">
+                <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
+                  <label
+                    class="fw-bold font-display text-ink mb-0"
+                    for="toggleTampilkanPengurusCeklist"
+                    style="cursor: pointer;"
+                  >
+                    Tampilkan Pengurus di Ceklist Iuran
+                  </label>
+                  <span
+                    class="ap-badge {tampilkanPengurusCeklist ? 'ap-badge-success' : 'ap-badge-neutral'}"
+                    style="font-size: 0.68rem; padding: 0.16rem 0.52rem;"
+                  >
+                    {tampilkanPengurusCeklist ? 'ON' : 'OFF'}
+                  </span>
+                  {#if saving}
+                    <span class="small text-accent fw-medium">
+                      <i class="fa-solid fa-spinner fa-spin me-1"></i>Menyimpan...
+                    </span>
+                  {/if}
+                </div>
+                <p class="small text-ink-secondary mb-0">
+                  Aktifkan (<strong>ON</strong>) agar Kepala Keluarga berkategori <strong>Pengurus</strong> tetap
+                  tampil di tabel Ceklist Iuran dengan badge <strong>Pengurus</strong> (tetap <em>Bebas Iuran</em> tanpa
+                  checkbox pembayaran). Matikan (<strong>OFF</strong>) untuk menyembunyikan Pengurus secara default
+                  (tetap dapat ditampilkan sementara lewat tombol <em>Tampilkan Bebas Iuran / Kosong</em>).
+                </p>
+              </div>
+
+              <div class="form-check form-switch m-0 pt-1 flex-shrink-0">
+                <input
+                  id="toggleTampilkanPengurusCeklist"
+                  class="form-check-input"
+                  style="width: 3rem; height: 1.55rem; cursor: pointer;"
+                  type="checkbox"
+                  role="switch"
+                  aria-label="Tampilkan Pengurus di Ceklist Iuran"
+                  checked={tampilkanPengurusCeklist}
+                  disabled={saving}
+                  onchange={(e) => handleToggle('tampilkan_pengurus_ceklist', e.currentTarget.checked)}
+                />
+              </div>
+            </div>
           </div>
         </div>
       </div>

@@ -345,11 +345,16 @@ export function updateVisibilitasKeuangan(visibilitas) {
 }
 
 export function updateSettingUi(payload) {
+  const body = {};
+  if (typeof payload?.visible_card_arus_kas === 'boolean') {
+    body.visible_card_arus_kas = payload.visible_card_arus_kas;
+  }
+  if (typeof payload?.tampilkan_pengurus_ceklist === 'boolean') {
+    body.tampilkan_pengurus_ceklist = payload.tampilkan_pengurus_ceklist;
+  }
   return apiRequest('/settings/ui', {
     method: 'PATCH',
-    body: {
-      visible_card_arus_kas: Boolean(payload?.visible_card_arus_kas)
-    },
+    body,
     auth: true
   });
 }
